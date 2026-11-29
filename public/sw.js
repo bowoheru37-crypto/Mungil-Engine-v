@@ -56,20 +56,15 @@ self.addEventListener('fetch', (event) => {
   event.respondWith((async () => {
     const cache = await caches.open(CACHE_NAME);
     const cached = await cache.match(request);
-    const refresh = fetch(request).then(async (response) => {
+    if (cached) return cached;
+    try {
+      const response = await fetch(request);
       const length = Number(response.headers.get('content-length') || 0);
       if (response.ok && (length === 0 || length <= MAX_ASSET_BYTES)) {
         await cache.put(request, response.clone());
         await trimCache(cache);
       }
       return response;
-    });
-    if (cached) {
-      event.waitUntil(refresh.catch(() => undefined));
-      return cached;
-    }
-    try {
-      return await refresh;
     } catch {
       return new Response('', { status: 504, statusText: 'Offline asset unavailable' });
     }
