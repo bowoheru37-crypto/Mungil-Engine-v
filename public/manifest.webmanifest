@@ -1,0 +1,14 @@
+{
+  "id": "/",
+  "name": "MUNGIL Engine",
+  "short_name": "MUNGIL",
+  "description": "Lightweight offline-capable website and game creation studio.",
+  "lang": "id",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
+  "categories": ["developer", "productivity", "games"]
+}
