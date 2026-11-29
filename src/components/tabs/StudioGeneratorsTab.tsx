@@ -25,7 +25,7 @@ const SUB_TABS = [
 ];
 
 export const StudioGeneratorsTab: React.FC = () => {
-  const { state, updateSettings, launchBlueprint, exportFile, showBanner } = useEngineStore();
+  const { state, updateSettings, forgeInstaplayPrompt, lastForgeBundle, exportFile, showBanner } = useEngineStore();
   const [subTab, setSubTab] = useState(0);
   const style = ArtStyles.getStyleSpec(state.styleId, state.customPalettes);
 
@@ -557,43 +557,66 @@ export const StudioGeneratorsTab: React.FC = () => {
 
       {subTab === 7 && (
         <Card className="space-y-3">
-          <h2 className="font-display text-base font-bold">Complete Game Blueprint Forge + FSM</h2>
+          <h2 className="font-display text-base font-bold">Game Blueprint Forge + FSM</h2>
           <TextField label="1-Prompt Full Game Spec" value={forgePrompt} onChange={setForgePrompt} />
           <div className="grid grid-cols-2 gap-2">
             <ActionButton
               onClick={() => {
-                setBlueprint(
-                  MeshAndBlueprintGenerators.generateCompleteGameBlueprint(
-                    808 + forgePrompt.length,
-                    forgePrompt,
-                    state.activeGitHubRepoId
-                  )
-                );
-                setFsmSpec(
-                  Generators.generateStateMachineSpec(
-                    808,
-                    fsmSpec.kind === 'behavior' ? 'movement' : 'behavior',
-                    forgePrompt
-                  )
-                );
+                const bundle = forgeInstaplayPrompt(forgePrompt);
+                setBlueprint(bundle.blueprint);
+                setFsmSpec(Generators.generateStateMachineSpec(bundle.seed, 'behavior', forgePrompt));
               }}
             >
-              Synthesize
+              Generate Offline Bundle
             </ActionButton>
-            <ActionButton variant="tonal" onClick={() => launchBlueprint(blueprint)}>
-              Launch Game
+            <ActionButton
+              variant="tonal"
+              onClick={() => {
+                const bundle = forgeInstaplayPrompt(forgePrompt, undefined, true);
+                setBlueprint(bundle.blueprint);
+              }}
+            >
+              Launch Generated Game
             </ActionButton>
           </div>
           <div className="text-sm font-bold" style={{ color: 'var(--me-primary)' }}>
             {blueprint.title} · {blueprint.hybridMode} · {blueprint.cameraPreset}
           </div>
           <p className="text-xs">
-            Budget A70: {blueprint.budgetReport.targetFps} FPS · {blueprint.budgetReport.drawCallsEst} DC ·{' '}
+            Budget estimate for A70: {blueprint.budgetReport.targetFps} FPS · {blueprint.budgetReport.drawCallsEst} DC ·{' '}
             {blueprint.budgetReport.trisEst} tris · Pass={String(blueprint.budgetReport.passesA70)}
           </p>
           <p className="text-xs" style={{ color: 'var(--me-text-muted)' }}>
             FSM ({fsmSpec.kind}): {fsmSpec.states.join(' → ')}
           </p>
+          <p className="text-xs" style={{ color: 'var(--me-text-muted)' }}>
+            The Forge runs locally with deterministic rules; it does not call a remote LLM or paid API.
+            Its output is a blueprint and procedural asset specifications, not a fully assembled standalone game.
+          </p>
+          {lastForgeBundle?.prompt === forgePrompt && (
+            <div className="space-y-2 rounded-xl border p-3" style={{ borderColor: 'var(--me-border)' }}>
+              <div className="text-xs font-bold">Local pipeline stages · seed {lastForgeBundle.seed}</div>
+              {lastForgeBundle.agentSteps.map((step) => (
+                <div key={step.agent} className="space-y-0.5">
+                  <div className="text-xs font-semibold">
+                    {step.passed ? 'PASS' : 'REVIEW'} · {step.agent}
+                  </div>
+                  <p className="text-xs" style={{ color: 'var(--me-text-muted)' }}>{step.output}</p>
+                </div>
+              ))}
+              <ActionButton
+                variant="outline"
+                fullWidth
+                onClick={() => exportFile(
+                  'mungil_gameforge_bundle.json',
+                  JSON.stringify(lastForgeBundle, null, 2),
+                  'application/json'
+                )}
+              >
+                Export GameForge Bundle JSON
+              </ActionButton>
+            </div>
+          )}
         </Card>
       )}
     </div>
