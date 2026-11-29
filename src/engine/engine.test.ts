@@ -151,6 +151,30 @@ test('FramePacingProbe tracks avg/p95/worst/longFrames50Ms and resets properly o
   assert.ok(report.estimatedFps > 30 && report.estimatedFps <= 65);
 });
 
+test('StorageRepository continues to validate legacy 7.0 save checksums', () => {
+  const payload = StorageRepository.buildSavePayload({
+    slotId: 'legacy',
+    gameTitle: 'Legacy',
+    level: 1,
+    hp: 100,
+    energy: 100,
+    coins: 0,
+    shards: 0,
+    score: 0,
+    kills: 0,
+    potions: 2,
+    styleId: 'pixel'
+  });
+  const legacy = {
+    ...payload,
+    version: '7.0.0',
+    checksum: BytecodeVm.computeChecksum('7.0.0|legacy|1|100|0|0|0')
+  };
+  const parsed = StorageRepository.parseAndMigrateSave(JSON.stringify(legacy));
+  assert.equal(parsed.migrated, false);
+  assert.equal(parsed.checksumValid, true);
+});
+
 test('StorageRepository save integrity covers all progress fields and reports quota failures', () => {
   const payload = StorageRepository.buildSavePayload({
     slotId: 'test_slot',
