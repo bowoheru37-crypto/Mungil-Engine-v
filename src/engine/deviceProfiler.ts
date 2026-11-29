@@ -123,15 +123,32 @@ export const DeviceProfiler = {
   updateDynamicResolution(
     profile: DeviceProfile,
     frameMs: number,
-    currentScale: number
+    currentScale: number,
+    previousEmaMs = frameMs
   ): DynamicResUpdate {
-    const budgetMs = 1000 / profile.targetFps;
-    let next = currentScale;
-    if (frameMs > budgetMs * 1.18) {
-      next = Math.max(0.6, currentScale - 0.04);
-    } else if (frameMs < budgetMs * 0.78) {
-      next = Math.min(1.0, currentScale + 0.02);
+    const safeFps = Number.isFinite(profile.targetFps) && profile.targetFps > 0
+      ? profile.targetFps
+      : 30;
+    const safeFrameMs = Number.isFinite(frameMs) && frameMs > 0 ? frameMs : 1000 / safeFps;
+    const safeScale = Number.isFinite(currentScale)
+      ? Math.min(1, Math.max(0.6, currentScale))
+      : Math.min(1, Math.max(0.6, profile.dynamicScale));
+    const safePreviousEma = Number.isFinite(previousEmaMs) && previousEmaMs > 0
+      ? previousEmaMs
+      : safeFrameMs;
+    const emaMs = safePreviousEma + (safeFrameMs - safePreviousEma) * 0.18;
+    const budgetMs = 1000 / safeFps;
+    let nextScale = safeScale;
+
+    // Hysteresis avoids scale oscillation around the frame budget.
+    if (emaMs > budgetMs * 1.08) {
+      nextScale = Math.max(0.6, safeScale - 0.05);
+    } else if (emaMs < budgetMs * 0.72) {
+      nextScale = Math.min(1, safeScale + 0.02);
     }
-    return { nextScale: next, emaMs: frameMs };
+    return {
+      nextScale: Math.round(nextScale * 100) / 100,
+      emaMs
+    };
   }
 };
