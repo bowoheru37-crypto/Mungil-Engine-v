@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 export function registerServiceWorker(): void {
   if (!import.meta.env.PROD || typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
   if (!window.isSecureContext) return;
