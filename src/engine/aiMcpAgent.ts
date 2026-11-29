@@ -204,37 +204,37 @@ export const AiMcpAgent = {
 
     const agentSteps: ForgeAgentStepLog[] = [
       {
-        agent: '1. Architect Agent',
+        agent: '1. Architect Stage',
         role: 'Genre & Camera Router',
         output: `${blueprint.genreId.toUpperCase()} (${blueprint.simKind}) · ${blueprint.perspective} · ${blueprint.hybridMode}`,
         passed: true
       },
       {
-        agent: '2. World & Level Agent',
+        agent: '2. World & Level Stage',
         role: 'Chunk & Quest Populator',
         output: `3 Chapters + ${blueprint.weather} climate · Seed #${positiveSeed}`,
         passed: true
       },
       {
-        agent: '3. Visual & Rig Agent',
+        agent: '3. Visual & Rig Stage',
         role: 'ArtStyle & 3D-Stack Rig',
         output: `Style=${blueprint.styleId} · Hero=${rig.character.name} (${rig.character.weapon})`,
         passed: true
       },
       {
-        agent: '4. Audio & VFX Agent',
+        agent: '4. Audio & VFX Stage',
         role: 'Web Audio Synth Composer',
         output: `BGM "${track.title}" (${bpm} BPM ${scale}) + ${sfx.name} SFX`,
         passed: true
       },
       {
-        agent: '5. Script & Bytecode Agent',
+        agent: '5. Script & Bytecode Stage',
         role: 'FSM & 16-bit Assembly',
         output: `${blueprint.rules.length} event rules + 8-op bytecode ready`,
         passed: true
       },
       {
-        agent: '6. Itel A70 QA Agent',
+        agent: '6. Itel A70 QA Stage',
         role: 'Hardware Budget Validator',
         output: `${blueprint.budgetReport.drawCallsEst} DC <= 35 · ${blueprint.budgetReport.heapMbEst} MB <= 48 MB`,
         passed: blueprint.budgetReport.passesA70
