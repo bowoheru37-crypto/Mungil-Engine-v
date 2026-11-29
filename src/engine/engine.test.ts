@@ -23,6 +23,7 @@ import { isValidMove, validateMoveBounds } from './qolbuCore';
 import { QolbuSpace3DMath } from './qolbuSpace3D';
 import { SceneHierarchy } from './sceneHierarchy';
 import { StorageRepository } from './storageRepository';
+import { DeviceProfiler } from './deviceProfiler';
 
 test('BytecodeVm compiles extended opcodes, runs loops with CMP/JZ/JMP/STORE/LOAD, and disassembles hex', () => {
   const src = [
@@ -115,6 +116,16 @@ test('QolbuCore isValidMove and validateMoveBounds reject NaN/Infinity and clamp
   assert.equal(okTel, false);
   assert.ok(cx <= 340.01 && cx >= 339.99);
   assert.equal(cy, 100);
+});
+
+test('DeviceProfiler keeps 4 GB and unknown low-end devices in Eco tier', () => {
+  assert.equal(DeviceProfiler.classifyHardwareTier(4, 8), 'eco');
+  assert.equal(DeviceProfiler.classifyHardwareTier(3, 8), 'eco');
+  assert.equal(DeviceProfiler.classifyHardwareTier(8, 4), 'eco');
+  assert.equal(DeviceProfiler.classifyHardwareTier(6, 8), 'mid');
+  assert.equal(DeviceProfiler.classifyHardwareTier(8, 8), 'hd');
+  assert.equal(DeviceProfiler.classifyHardwareTier(Number.NaN, Number.NaN), 'eco');
+  assert.equal(DeviceProfiler.createDeviceProfile('auto', false).targetFps >= 30, true);
 });
 
 test('FramePacingProbe tracks avg/p95/worst/longFrames50Ms and resets properly on markPaused', () => {
