@@ -66,12 +66,29 @@ function readItem(key: string): string | null {
   }
 }
 
-function writeItem(key: string, val: string): void {
+function writeItem(key: string, val: string): boolean {
   try {
-    if (typeof localStorage !== 'undefined') localStorage.setItem(key, val);
+    if (typeof localStorage === 'undefined') return false;
+    localStorage.setItem(key, val);
+    return true;
   } catch {
-    // Ignore storage quota issues gracefully
+    // QuotaExceededError, SecurityError, and private-mode failures are surfaced to callers.
+    return false;
   }
+}
+
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record).filter((key) => key !== 'checksum').sort()
+      .map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+function saveChecksum(payload: Omit<SaveSlotData, 'checksum'> | SaveSlotData): string {
+  return BytecodeVm.computeChecksum(stableJson(payload));
 }
 
 function removeItem(key: string): void {
@@ -102,7 +119,7 @@ export const StorageRepository = {
     worldState?: WorldSaveProgress | null;
   }): SaveSlotData {
     const raw: SaveSlotData = {
-      version: '7.0.0',
+      version: '7.1.0',
       slotId: params.slotId,
       updatedAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
       gameTitle: (params.gameTitle || 'Bowo: Penjaga Cahaya').slice(0, 64),
@@ -118,9 +135,7 @@ export const StorageRepository = {
       checksum: '',
       worldState: params.worldState ?? null
     };
-    raw.checksum = BytecodeVm.computeChecksum(
-      `${raw.version}|${raw.slotId}|${raw.level}|${raw.hp}|${raw.coins}|${raw.shards}|${raw.score}`
-    );
+    raw.checksum = saveChecksum(raw);
     return raw;
   },
 
@@ -151,10 +166,12 @@ export const StorageRepository = {
     }
 
     const decoded = obj as unknown as SaveSlotData;
-    const expected = BytecodeVm.computeChecksum(
-      `${decoded.version}|${decoded.slotId}|${decoded.level}|${decoded.hp}|${decoded.coins}|${decoded.shards}|${decoded.score}`
-    );
-    const checksumValid = decoded.checksum === expected;
+    const expected = decoded.version === '7.0.0'
+      ? BytecodeVm.computeChecksum(
+          `${decoded.version}|${decoded.slotId}|${decoded.level}|${decoded.hp}|${decoded.coins}|${decoded.shards}|${decoded.score}`
+        )
+      : saveChecksum(decoded);
+    const checksumValid = typeof decoded.checksum === 'string' && decoded.checksum === expected;
     const clamped: SaveSlotData = {
       ...decoded,
       level: clamp(Number(decoded.level) || 1, 1, 3),
@@ -169,9 +186,14 @@ export const StorageRepository = {
   },
 
   saveSlotLocal(slotId: string, payload: SaveSlotData): [boolean, number] {
-    const text = JSON.stringify(payload);
-    writeItem(`${KEY_SAVE_PREFIX}${slotId}`, text);
-    return [true, new TextEncoder().encode(text).length];
+    if (!/^[a-zA-Z0-9_-]{1,32}$/.test(slotId) || payload.slotId !== slotId) return [false, 0];
+    try {
+      const text = JSON.stringify(payload);
+      if (typeof text !== 'string' || !writeItem(`${KEY_SAVE_PREFIX}${slotId}`, text)) return [false, 0];
+      return [true, new TextEncoder().encode(text).length];
+    } catch {
+      return [false, 0];
+    }
   },
 
   loadSlotLocal(slotId: string): ParsedSaveResult | null {
