@@ -125,7 +125,8 @@ test('DeviceProfiler keeps 4 GB and unknown low-end devices in Eco tier', () => 
   assert.equal(DeviceProfiler.classifyHardwareTier(6, 8), 'mid');
   assert.equal(DeviceProfiler.classifyHardwareTier(8, 8), 'hd');
   assert.equal(DeviceProfiler.classifyHardwareTier(Number.NaN, Number.NaN), 'eco');
-  assert.equal(DeviceProfiler.createDeviceProfile('auto', false).targetFps >= 30, true);
+  assert.equal(DeviceProfiler.createDeviceProfile('eco', false).activeTier, 'eco');
+  assert.equal(DeviceProfiler.createDeviceProfile('eco', false).targetFps, 30);
 });
 
 test('FramePacingProbe tracks avg/p95/worst/longFrames50Ms and resets properly on markPaused', () => {
