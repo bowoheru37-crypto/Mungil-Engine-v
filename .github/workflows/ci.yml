@@ -4,13 +4,16 @@ on:
   push:
     branches:
       - main
-      - "codex/**"
   pull_request:
     branches:
       - main
 
 permissions:
   contents: read
+
+concurrency:
+  group: mungil-web-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   validate:
