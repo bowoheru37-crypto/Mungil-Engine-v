@@ -151,6 +151,65 @@ test('FramePacingProbe tracks avg/p95/worst/longFrames50Ms and resets properly o
   assert.ok(report.estimatedFps > 30 && report.estimatedFps <= 65);
 });
 
+test('StorageRepository save integrity covers all progress fields and reports quota failures', () => {
+  const payload = StorageRepository.buildSavePayload({
+    slotId: 'test_slot',
+    gameTitle: 'Integrity',
+    level: 1,
+    hp: 90,
+    energy: 80,
+    coins: 10,
+    shards: 1,
+    score: 20,
+    kills: 2,
+    potions: 1,
+    styleId: 'pixel',
+    worldState: null
+  });
+  assert.equal(payload.version, '7.1.0');
+  const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const memory = new Map<string, string>();
+  try {
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        setItem: (key: string, value: string) => memory.set(key, value),
+        getItem: (key: string) => memory.get(key) ?? null,
+        removeItem: (key: string) => memory.delete(key)
+      }
+    });
+    const [saved, bytes] = StorageRepository.saveSlotLocal('test_slot', payload);
+    assert.equal(saved, true);
+    assert.ok(bytes > 0);
+    assert.equal(StorageRepository.loadSlotLocal('test_slot')?.checksumValid, true);
+    const changedEnergy = { ...payload, energy: 1 };
+    const energyTamper = StorageRepository.parseAndMigrateSave(JSON.stringify(changedEnergy));
+    assert.equal(energyTamper.checksumValid, false);
+    const mismatch = StorageRepository.saveSlotLocal('other_slot', payload);
+    assert.deepEqual(mismatch, [false, 0]);
+
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: { setItem: () => { throw new Error('quota exceeded'); }, getItem: () => null, removeItem: () => undefined }
+    });
+    assert.deepEqual(StorageRepository.saveSlotLocal('test_slot', payload), [false, 0]);
+  } finally {
+    if (originalDescriptor) Object.defineProperty(globalThis, 'localStorage', originalDescriptor);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  }
+});
+
+test('DeviceProfiler dynamic resolution smooths frame time and rejects invalid measurements', () => {
+  const profile = DeviceProfiler.createDeviceProfile('eco', true);
+  const overloaded = DeviceProfiler.updateDynamicResolution(profile, 80, 0.8, 40);
+  assert.ok(overloaded.emaMs > 40 && overloaded.emaMs < 80);
+  assert.equal(overloaded.nextScale, 0.75);
+  const invalid = DeviceProfiler.updateDynamicResolution(profile, Number.NaN, Number.NaN, Number.NaN);
+  assert.equal(Number.isFinite(invalid.nextScale), true);
+  assert.equal(Number.isFinite(invalid.emaMs), true);
+  assert.ok(invalid.nextScale >= 0.6 && invalid.nextScale <= 1);
+});
+
 test('QolbuSpace3DMath handles Fake3D clip/NaN guards, Isometric roundtrip, and deterministic depth sorting', () => {
   const cam = { x: 0, y: 1.5, z: -5, yawRad: 0, focal: 280, near: 0.25 };
   const ahead = QolbuSpace3DMath.projectFake3D(2, 1.5, 5, cam, 320, 240);
