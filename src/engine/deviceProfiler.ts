@@ -130,9 +130,10 @@ export const DeviceProfiler = {
       ? profile.targetFps
       : 30;
     const safeFrameMs = Number.isFinite(frameMs) && frameMs > 0 ? frameMs : 1000 / safeFps;
+    const profileScale = Number.isFinite(profile.dynamicScale) ? profile.dynamicScale : 1;
     const safeScale = Number.isFinite(currentScale)
       ? Math.min(1, Math.max(0.6, currentScale))
-      : Math.min(1, Math.max(0.6, profile.dynamicScale));
+      : Math.min(1, Math.max(0.6, profileScale));
     const safePreviousEma = Number.isFinite(previousEmaMs) && previousEmaMs > 0
       ? previousEmaMs
       : safeFrameMs;
