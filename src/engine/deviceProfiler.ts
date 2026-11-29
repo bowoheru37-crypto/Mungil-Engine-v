@@ -63,10 +63,16 @@ export const DeviceProfiler = {
   detectHardwareTier(): DeviceTierId {
     if (typeof navigator === 'undefined') return 'eco';
     const nav = navigator as Navigator & { deviceMemory?: number };
-    const memGb = nav.deviceMemory ?? 3;
-    const cores = nav.hardwareConcurrency ?? 4;
-    if (memGb <= 3.5 || cores <= 4) return 'eco';
-    if (memGb <= 6) return 'mid';
+    return this.classifyHardwareTier(nav.deviceMemory ?? 3, nav.hardwareConcurrency ?? 4);
+  },
+
+  // Browser deviceMemory is deliberately coarse; treat 4 GB devices as Eco.
+  // This is a conservative profile selector, not a benchmark of physical RAM.
+  classifyHardwareTier(memGb: number, cores: number): DeviceTierId {
+    const safeMemory = Number.isFinite(memGb) && memGb > 0 ? memGb : 3;
+    const safeCores = Number.isFinite(cores) && cores > 0 ? cores : 4;
+    if (safeMemory <= 4 || safeCores <= 4) return 'eco';
+    if (safeMemory <= 6 || safeCores <= 6) return 'mid';
     return 'hd';
   },
 
