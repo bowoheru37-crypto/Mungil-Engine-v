@@ -1,7 +1,10 @@
-/// <reference types="vite/client" />
 export function registerServiceWorker(): void {
-  if (!import.meta.env.PROD || typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
-  if (!window.isSecureContext) return;
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !window.isSecureContext) return;
+  // Vite dev serves the source entry directly; only production bundles should install the worker.
+  const isViteDev = Array.from(document.scripts).some((script) =>
+    /\/src\/main\.tsx(?:\?|$)/.test(script.src)
+  );
+  if (isViteDev) return;
 
   window.addEventListener('load', () => {
     void navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {
