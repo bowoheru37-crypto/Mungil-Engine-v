@@ -419,7 +419,7 @@ export const EngineStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
           customCharacter: bundle.character,
           customBytecodeSrc: bundle.bytecodeSrc,
           eventRules: mergedRules,
-          mcpLogs: [`[FORGE] Synthesized "${bp.title}" via 6 AI Agents`, ...prev.mcpLogs].slice(0, 14)
+          mcpLogs: [`[FORGE] Synthesized "${bp.title}" via 6 local deterministic stages`, ...prev.mcpLogs].slice(0, 14)
         }));
       }
       return bundle;
