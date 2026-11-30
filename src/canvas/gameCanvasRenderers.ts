@@ -1,5 +1,6 @@
 import { evaluateDiurnalClimate } from '../engine/architecture12Layers';
 import { ArtStyles } from '../engine/artStyles';
+import type { UnifiedEditorConfig } from '../engine/editorSuite';
 import { GameWorld } from '../engine/gameSimulation';
 import {
   ArtStyleSpec,
@@ -352,12 +353,15 @@ export const GameCanvasRenderers = {
     physicsDebug: boolean,
     overrides: StyleOverrides,
     hybridMode: HybridRender5Mode = 'hybrid_2_5d_billboard',
-    perspective: PerspectiveConnectorId = '2_5d_parallax'
+    perspective: PerspectiveConnectorId = '2_5d_parallax',
+    editorConfig?: UnifiedEditorConfig
   ): void {
     const isPortrait = h > w * 1.1;
-    const scale = isPortrait
+    const camZoom = editorConfig?.camera.zoom ?? 1;
+    const baseScale = isPortrait
       ? Math.max(0.76, w / 440)
       : Math.max(0.84, Math.min(w / 540, h / 380));
+    const scale = baseScale * camZoom;
     const bottomReserve = isPortrait ? 142 : 42;
     const worldGroundY = world.def.groundY;
     const groundScreenY = Math.min(
@@ -373,11 +377,19 @@ export const GameCanvasRenderers = {
 
     const skyTopHex = world.level === 3 ? '#090414' : world.level === 2 ? '#0c192c' : style.palette[0];
     const skyBotHex = world.level === 3 ? '#1e1038' : world.level === 2 ? '#1b365d' : style.palette[5];
-    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    const grad = ctx.createLinearGradient(0, 0, 0, groundScreenY);
     grad.addColorStop(0, ArtStyles.applyStyleTint(skyTopHex, overrides));
     grad.addColorStop(1, ArtStyles.applyStyleTint(skyBotHex, overrides));
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
+    ctx.fillRect(0, 0, w, groundScreenY);
+
+    // Subtle parallax sky stars & distant ridge silhouettes (zero-GC batch)
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.28)';
+    for (let i = 0; i < 12; i++) {
+      const starX = (((i * 79 - camX * 0.08) % w) + w) % w;
+      const starY = 64 + ((i * 53) % Math.max(80, groundScreenY * 0.48));
+      ctx.fillRect(starX, starY, 2, 2);
+    }
 
     if (hybridMode === 'raycast_pseudo3d' || perspective === 'fake_3d_raycast') {
       const cols = 24;
@@ -402,8 +414,12 @@ export const GameCanvasRenderers = {
     ctx.fillStyle = shadeHexColor(diurnal.bounceTintHex, 1, 0.08);
     ctx.fillRect(0, groundScreenY - 14, w, 14);
 
-    // Ground & decorative trees
+    // Ground, subterranean strata & decorative trees
     this.drawGroundTile(ctx, 0, groundScreenY, w, h - groundScreenY, style, world.level, overrides);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.035)';
+    for (let syBand = groundScreenY + 28; syBand < h; syBand += 42) {
+      ctx.fillRect(0, syBand, w, 2);
+    }
     // Subtle reflective water shimmer strip
     ctx.fillStyle = 'rgba(56, 189, 248, 0.12)';
     const shimmerX = ((180 - camX * 0.7) * scale) % (w + 120);
@@ -412,9 +428,11 @@ export const GameCanvasRenderers = {
     this.drawTreeAsset(ctx, sx(120), groundScreenY, scale * 0.9, style, overrides);
     this.drawTreeAsset(ctx, sx(520), groundScreenY, scale * 1.05, style, overrides);
 
-    // Platforms
+    // Platforms (level + painted map editor tiles)
     ctx.fillStyle = ArtStyles.applyStyleTint(style.palette[2], overrides);
-    for (const plat of world.def.platforms) {
+    const drawPlats =
+      world.customPlatforms.length > 0 ? [...world.def.platforms, ...world.customPlatforms] : world.def.platforms;
+    for (const plat of drawPlats) {
       const px = sx(plat.x);
       const py = sy(plat.y);
       const pw = plat.w * scale;
@@ -533,30 +551,130 @@ export const GameCanvasRenderers = {
       ctx.fill();
     }
 
-    // Player Bowo with subtle squash-and-stretch on jump/dash
+    // Player 2 (Local 2P Fighting or Pong)
+    if (world.simKind === 'PONG' && world.pongBall && world.p2Player) {
+      const courtW = Math.min(540, world.def.worldWidth);
+      const topY = 58;
+      const botY = world.def.groundY - 8;
+      ctx.fillStyle = 'rgba(7, 13, 25, 0.85)';
+      roundRectPath(ctx, sx(14), sy(topY), (courtW - 28) * scale, (botY - topY) * scale, 10);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Center dashed line
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+      ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.moveTo(sx(courtW * 0.5), sy(topY));
+      ctx.lineTo(sx(courtW * 0.5), sy(botY));
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // P1 Paddle
+      ctx.fillStyle = '#38bdf8';
+      roundRectPath(ctx, sx(world.player.x), sy(world.player.y), world.player.w * scale, world.player.h * scale, 5);
+      ctx.fill();
+
+      // P2 Paddle
+      ctx.fillStyle = '#f43f5e';
+      roundRectPath(ctx, sx(world.p2Player.x), sy(world.p2Player.y), world.p2Player.w * scale, world.p2Player.h * scale, 5);
+      ctx.fill();
+
+      // Ball
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.arc(sx(world.pongBall.x), sy(world.pongBall.y), 7 * scale, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Scoreboard
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = `bold ${Math.round(14 * scale)}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillText(`P1 ${world.pongBall.p1Score}  :  ${world.pongBall.p2Score} P2`, sx(courtW * 0.5), sy(topY + 20));
+    } else if (world.local2pActive && world.p2Player) {
+      const p2 = world.p2Player;
+      const p2Spec: GeneratedCharacterSpec = {
+        id: 'p2_rival',
+        name: 'Player 2',
+        seed: 2,
+        dimension: '2.5D',
+        archetype: 'Shadow Duelist',
+        primaryColor: '#f43f5e',
+        cloakColor: '#a855f7',
+        accentColor: '#fbbf24',
+        weapon: 'Blade',
+        hpBonus: 0,
+        speedMul: 1,
+        spriteGrid: []
+      };
+      this.drawBowoCharacter(
+        ctx,
+        sx(p2.x + p2.w * 0.5),
+        sy(p2.y + p2.h * 0.5),
+        28 * scale,
+        style,
+        p2.animState,
+        p2.facing,
+        tSec,
+        renderMode === '3D-Stack',
+        -Math.sin(tSec * 2) * 0.35,
+        0.15,
+        overrides,
+        p2Spec
+      );
+      ctx.fillStyle = '#f43f5e';
+      ctx.font = 'bold 10px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`P2 HP ${p2.hp}`, sx(p2.x + p2.w * 0.5), sy(p2.y - 12));
+    }
+
+    // Player Bowo with subtle squash-and-stretch + editor character scale/colors
     const px = sx(world.player.x + world.player.w * 0.5);
     const py = sy(world.player.y + world.player.h * 0.5);
     const stretchY = world.player.animState === 'jump' ? 1.08 : world.player.animState === 'dash' ? 0.92 : 1;
     const squashX = 2 - stretchY;
-    ctx.save();
-    ctx.translate(px, py);
-    ctx.scale(squashX, stretchY);
-    this.drawBowoCharacter(
-      ctx,
-      0,
-      0,
-      28 * scale,
-      style,
-      world.player.animState,
-      world.player.facing,
-      tSec,
-      renderMode === '3D-Stack',
-      Math.sin(tSec * 2) * 0.35,
-      world.player.cloakSpring.angle1,
-      overrides,
-      world.customCharacter
-    );
-    ctx.restore();
+    const charScale = editorConfig?.character.scale ?? 1;
+    const charRenderSpec: GeneratedCharacterSpec | null = world.customCharacter
+      ? world.customCharacter
+      : editorConfig
+        ? {
+            id: 'ed_hero',
+            name: editorConfig.character.name,
+            seed: 1,
+            dimension: editorConfig.character.dimension,
+            archetype: editorConfig.character.archetype,
+            primaryColor: editorConfig.character.primaryColor,
+            cloakColor: editorConfig.character.cloakColor,
+            accentColor: editorConfig.character.accentColor,
+            weapon: editorConfig.character.weapon,
+            hpBonus: 0,
+            speedMul: 1,
+            spriteGrid: []
+          }
+        : null;
+    if (world.simKind !== 'PONG') {
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.scale(squashX, stretchY);
+      this.drawBowoCharacter(
+        ctx,
+        0,
+        0,
+        28 * scale * charScale,
+        style,
+        world.player.animState,
+        world.player.facing,
+        tSec,
+        renderMode === '3D-Stack' || editorConfig?.character.dimension === '3D-Stack',
+        Math.sin(tSec * 2) * 0.35,
+        world.player.cloakSpring.angle1 * (editorConfig?.character.cloakLength ?? 1),
+        overrides,
+        charRenderSpec
+      );
+      ctx.restore();
+    }
 
     // Projectiles
     for (const pr of world.projectiles) {
@@ -622,6 +740,30 @@ export const GameCanvasRenderers = {
       ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
       for (let lineY = 0; lineY < h; lineY += 4) {
         ctx.fillRect(0, lineY, w, 1);
+      }
+    }
+
+    // Compact Radar Minimap (controlled by Screen Editor, safely below portrait top HUD)
+    if (editorConfig?.screen.showMinimap && world.simKind !== 'PONG') {
+      const mmW = isPortrait ? 92 : 124;
+      const mmH = 24;
+      const mmX = w - mmW - 10;
+      const mmY = isPortrait ? 124 : 78;
+      ctx.fillStyle = 'rgba(7, 13, 25, 0.78)';
+      roundRectPath(ctx, mmX, mmY, mmW, mmH, 6);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      const mapScaleX = (mmW - 8) / Math.max(1, world.def.worldWidth);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(mmX + 4 + world.player.x * mapScaleX, mmY + 9, 4, 6);
+      ctx.fillStyle = world.gateUnlocked ? '#34d399' : '#fbbf24';
+      ctx.fillRect(mmX + 4 + world.def.gate.x * mapScaleX, mmY + 7, 4, 10);
+      ctx.fillStyle = '#f43f5e';
+      for (const e of world.enemies) {
+        if (e.dead) continue;
+        ctx.fillRect(mmX + 4 + e.x * mapScaleX, mmY + 10, 3, 4);
       }
     }
   }

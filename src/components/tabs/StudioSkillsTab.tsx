@@ -51,7 +51,7 @@ export const StudioSkillsTab: React.FC = () => {
       </Card>
 
       <div className="space-y-2">
-        <h3 className="font-display text-base font-bold">5-Keyword Top-5 GitHub Matrix</h3>
+        <h3 className="font-display text-base font-bold">5-Keyword Architecture Matrix</h3>
         {Object.entries(Catalogs.KEYWORD_TOP5_REPOS).map(([kw, list]) => (
           <Card key={kw} className="space-y-1">
             <div className="text-sm font-bold" style={{ color: 'var(--me-primary)' }}>

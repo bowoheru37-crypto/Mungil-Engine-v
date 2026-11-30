@@ -1,3 +1,4 @@
+import type { UnifiedEditorConfig } from './editorSuite';
 import { CloakSpringState, createCloakSpring } from './qolbuCore';
 import {
   CharacterAnimState,
@@ -174,6 +175,7 @@ export interface SimConfig {
   speedMul: number;
   gravityMul: number;
   eventRules: EventRuleSpec[];
+  editorConfig?: UnifiedEditorConfig;
 }
 
 export interface SimInput {
@@ -184,6 +186,11 @@ export interface SimInput {
   attackPressed: boolean;
   dashPressed: boolean;
   burstPressed: boolean;
+  p2MoveX?: number;
+  p2MoveY?: number;
+  p2JumpPressed?: boolean;
+  p2AttackPressed?: boolean;
+  p2DashPressed?: boolean;
 }
 
 export interface SimEvent {
@@ -330,6 +337,8 @@ export function simKindForGenre(genreId: string): GenreSimulationKind {
       return 'COLLECTOR';
     case 'visual_novel':
       return 'VISUAL_NOVEL';
+    case 'pong':
+      return 'PONG';
     default:
       return 'PLATFORMER';
   }

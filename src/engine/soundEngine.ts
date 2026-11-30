@@ -49,6 +49,9 @@ class SoundEngineService {
   private outBus: AudioNode | null = null;
   private muted = false;
   private bgmEnabled = true;
+  private bgmVolume = 0.85;
+  private sfxVolume = 0.9;
+  private preferredWave: OscillatorType = 'triangle';
   private suspended = false;
   private duckUntilMs = 0;
   private activeLevel = 1;
@@ -107,6 +110,18 @@ class SoundEngineService {
   setBgmEnabled(enabled: boolean): void {
     this.bgmEnabled = enabled;
     if (!enabled) this.stopTracker();
+  }
+
+  setMixConfig(opts: { bgmVolume?: number; sfxVolume?: number; preferredWave?: OscillatorType }): void {
+    if (typeof opts.bgmVolume === 'number' && Number.isFinite(opts.bgmVolume)) {
+      this.bgmVolume = Math.min(1, Math.max(0, opts.bgmVolume));
+    }
+    if (typeof opts.sfxVolume === 'number' && Number.isFinite(opts.sfxVolume)) {
+      this.sfxVolume = Math.min(1, Math.max(0, opts.sfxVolume));
+    }
+    if (opts.preferredWave) {
+      this.preferredWave = opts.preferredWave;
+    }
   }
 
   suspend(): void {
@@ -202,15 +217,16 @@ class SoundEngineService {
     const dur = 0.16;
 
     if (leadFreq > 0) {
-      this.scheduleOsc(ctx, leadWave, leadFreq, leadFreq, dur, 0.08 * duck, now);
+      const w = this.activeLevel === 1 && !this.customTrack ? this.preferredWave : leadWave;
+      this.scheduleOsc(ctx, w, leadFreq, leadFreq, dur, 0.08 * duck * this.bgmVolume, now);
     }
     if (bassFreq > 0) {
-      this.scheduleOsc(ctx, bassWave, bassFreq, bassFreq, dur, 0.09 * duck, now);
+      this.scheduleOsc(ctx, bassWave, bassFreq, bassFreq, dur, 0.09 * duck * this.bgmVolume, now);
     }
     if (percCode === 1) {
-      this.scheduleOsc(ctx, 'sine', 115, 42, 0.08, 0.1 * duck, now);
+      this.scheduleOsc(ctx, 'sine', 115, 42, 0.08, 0.1 * duck * this.bgmVolume, now);
     } else if (percCode === 2) {
-      this.scheduleOsc(ctx, 'triangle', 980, 460, 0.04, 0.045 * duck, now);
+      this.scheduleOsc(ctx, 'triangle', 980, 460, 0.04, 0.045 * duck * this.bgmVolume, now);
     }
   }
 
@@ -331,7 +347,8 @@ class SoundEngineService {
   ): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
-    this.scheduleOsc(ctx, wave, startFreq, endFreq, durationSec, volume, ctx.currentTime, pan);
+    const scaledVol = Math.max(0.001, volume * this.sfxVolume);
+    this.scheduleOsc(ctx, wave, startFreq, endFreq, durationSec, scaledVol, ctx.currentTime, pan);
   }
 
   private scheduleOsc(

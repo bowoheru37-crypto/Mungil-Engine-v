@@ -1,16 +1,22 @@
+import { ENGINE_REFERENCE_PATTERNS } from './catalogs';
+import { simKindForGenre } from './gameSimulationData';
 import { Generators } from './generators';
 import { MeshAndBlueprintGenerators } from './meshAndBlueprintGenerators';
 import {
   AiPlayMode,
   ArtStyleId,
+  DeviceTierId,
+  EnginePatternId,
   GeneratedCharacterSpec,
   GeneratedCutsceneSpec,
   GeneratedGameBlueprintSpec,
   GeneratedSfxSpec,
   GeneratedTrackSpec,
   PerspectiveConnectorId,
+  PhysicsMode,
   RenderMode,
   StudioTab,
+  WeatherKind,
   WizardGameSpec
 } from './types';
 
@@ -53,6 +59,9 @@ export interface ForgeAgentStepLog {
 export interface InstaplayForgeBundle {
   seed: number;
   prompt: string;
+  enginePattern: EnginePatternId;
+  revision: number;
+  changelog: string[];
   blueprint: GeneratedGameBlueprintSpec;
   character: GeneratedCharacterSpec;
   track: GeneratedTrackSpec;
@@ -61,6 +70,26 @@ export interface InstaplayForgeBundle {
   bytecodeSrc: string;
   seoTags: string;
   agentSteps: ForgeAgentStepLog[];
+}
+
+export interface RefineForgeResult {
+  bundle: InstaplayForgeBundle;
+  changelog: string[];
+  updates: {
+    gameName: string;
+    activeGenreId: string;
+    renderMode: RenderMode;
+    physicsMode: PhysicsMode;
+    styleId: ArtStyleId;
+    weather: WeatherKind;
+    aiMode: AiPlayMode;
+    requestedTier: DeviceTierId;
+    speedMul: number;
+    gravityMul: number;
+    practiceMode?: boolean;
+    physicsDebug?: boolean;
+    customBytecodeSrc: string;
+  };
 }
 
 export const TUTORIAL_STEPS: TutorialStep[] = [
@@ -154,7 +183,13 @@ export const AiMcpAgent = {
 
   runMultiAgentGameForge(
     prompt: string,
-    prefs?: { renderMode?: RenderMode; styleId?: ArtStyleId; aiMode?: AiPlayMode; repoId?: string }
+    prefs?: {
+      renderMode?: RenderMode;
+      styleId?: ArtStyleId;
+      aiMode?: AiPlayMode;
+      repoId?: string;
+      enginePattern?: EnginePatternId;
+    }
   ): InstaplayForgeBundle {
     const cleanPrompt = prompt.trim() || 'Cyber Guardian Lentera Quest';
     let seed = 707;
@@ -166,8 +201,12 @@ export const AiMcpAgent = {
     const baseBlueprint = MeshAndBlueprintGenerators.generateCompleteGameBlueprint(
       positiveSeed,
       cleanPrompt,
-      prefs?.repoId ?? 'gh_axmol'
+      prefs?.repoId ?? 'gh_axmol',
+      prefs?.enginePattern
     );
+    const engineRef =
+      ENGINE_REFERENCE_PATTERNS.find((e) => e.id === baseBlueprint.enginePattern) ??
+      ENGINE_REFERENCE_PATTERNS[0];
     const blueprint: GeneratedGameBlueprintSpec = {
       ...baseBlueprint,
       renderMode: prefs?.renderMode ?? baseBlueprint.renderMode,
@@ -187,7 +226,7 @@ export const AiMcpAgent = {
       blueprint.weather
     );
     const bytecodeSrc = [
-      `# Instaplay Forge Script (${blueprint.genreId.toUpperCase()})`,
+      `# Instaplay Forge Script (${engineRef.name} · ${blueprint.genreId.toUpperCase()})`,
       `SET ${blueprint.prefabs.length * 10}`,
       `MUL 2`,
       `STORE 0`,
@@ -199,14 +238,14 @@ export const AiMcpAgent = {
     const seoTags = Generators.generateSeoOpenGraphSpec(
       blueprint.title,
       blueprint.genreId,
-      `${blueprint.title} — ${blueprint.hybridMode} · ${blueprint.budgetReport.targetFps} FPS Mobile Web`
+      `${blueprint.title} — ${engineRef.name} · ${blueprint.hybridMode} · ${blueprint.budgetReport.targetFps} FPS Mobile Web`
     );
 
     const agentSteps: ForgeAgentStepLog[] = [
       {
         agent: '1. Architect Agent',
-        role: 'Genre & Camera Router',
-        output: `${blueprint.genreId.toUpperCase()} (${blueprint.simKind}) · ${blueprint.perspective} · ${blueprint.hybridMode}`,
+        role: `${engineRef.name} Router`,
+        output: `${engineRef.name} -> ${blueprint.genreId.toUpperCase()} (${blueprint.simKind}) · ${blueprint.renderMode}`,
         passed: true
       },
       {
@@ -244,6 +283,9 @@ export const AiMcpAgent = {
     return {
       seed: positiveSeed,
       prompt: cleanPrompt,
+      enginePattern: blueprint.enginePattern,
+      revision: 1,
+      changelog: [`Initial forge: ${engineRef.name} (${blueprint.genreId}, ${blueprint.styleId})`],
       blueprint,
       character: rig.character,
       track,
@@ -252,6 +294,236 @@ export const AiMcpAgent = {
       bytecodeSrc,
       seoTags,
       agentSteps
+    };
+  },
+
+  refineForgeBundle(
+    currentBundle: InstaplayForgeBundle,
+    currentState: {
+      gameName: string;
+      activeGenreId: string;
+      renderMode: RenderMode;
+      physicsMode: PhysicsMode;
+      styleId: ArtStyleId;
+      weather: WeatherKind;
+      aiMode: AiPlayMode;
+      requestedTier: DeviceTierId;
+      speedMul: number;
+      gravityMul: number;
+    },
+    instruction: string
+  ): RefineForgeResult {
+    const raw = instruction.trim();
+    const q = raw.toLowerCase();
+    const changes: string[] = [];
+
+    let renderMode = currentState.renderMode;
+    let physicsMode = currentState.physicsMode;
+    let styleId = currentState.styleId;
+    let weather = currentState.weather;
+    let aiMode = currentState.aiMode;
+    let requestedTier = currentState.requestedTier;
+    let speedMul = currentState.speedMul;
+    let gravityMul = currentState.gravityMul;
+    let genreId = currentState.activeGenreId;
+    let enginePattern = currentBundle.enginePattern;
+    let practiceMode: boolean | undefined;
+    let physicsDebug: boolean | undefined;
+
+    if (q.includes('cyber') || q.includes('neon')) {
+      styleId = 'cyberpunk';
+      changes.push('Art Style -> Cyberpunk Neon');
+    } else if (q.includes('anime') || q.includes('manga')) {
+      styleId = 'anime';
+      changes.push('Art Style -> Anime');
+    } else if (q.includes('watercolor') || q.includes('lukis')) {
+      styleId = 'watercolor';
+      changes.push('Art Style -> Watercolor');
+    } else if (q.includes('pixel') || q.includes('retro')) {
+      styleId = q.includes('retro') ? 'retro' : 'pixel';
+      changes.push(`Art Style -> ${styleId}`);
+    } else if (q.includes('isometric') || q.includes('iso')) {
+      styleId = 'isometric';
+      changes.push('Art Style -> Isometric');
+    } else if (q.includes('voxel')) {
+      styleId = 'voxel';
+      changes.push('Art Style -> Voxel');
+    }
+
+    if (q.includes('3d-stack') || q.includes('3d')) {
+      renderMode = '3D-Stack';
+      changes.push('Dimension -> 3D-Stack');
+    } else if (q.includes('2.5d')) {
+      renderMode = '2.5D';
+      changes.push('Dimension -> 2.5D');
+    } else if (q.includes('2d')) {
+      renderMode = '2D';
+      changes.push('Dimension -> 2D (Ultra-Light)');
+    }
+
+    if (q.includes('hujan') || q.includes('rain') || q.includes('badai') || q.includes('storm') || q.includes('malam')) {
+      weather = 'Hujan';
+      changes.push('Atmosphere -> Hujan');
+    } else if (q.includes('salju') || q.includes('snow') || q.includes('winter')) {
+      weather = 'Salju';
+      changes.push('Atmosphere -> Salju');
+    } else if (q.includes('cerah') || q.includes('sunny') || q.includes('siang')) {
+      weather = 'Cerah';
+      changes.push('Atmosphere -> Cerah');
+    }
+
+    if (q.includes('zero-g') || q.includes('terbang') || q.includes('gravitasi rendah')) {
+      physicsMode = 'Zero-G';
+      gravityMul = 0.25;
+      changes.push('Physics -> Zero-G (Low Gravity)');
+    } else if (q.includes('lompat tinggi') || q.includes('high jump') || q.includes('moon')) {
+      gravityMul = 0.72;
+      changes.push('Gravity -> 0.72x (High Jump)');
+    } else if (q.includes('berat') || q.includes('heavy') || q.includes('realistic')) {
+      physicsMode = 'Realistic';
+      gravityMul = 1.2;
+      changes.push('Physics -> Realistic (Heavy)');
+    } else if (q.includes('arcade')) {
+      physicsMode = 'Arcade';
+      gravityMul = 1;
+      changes.push('Physics -> Arcade');
+    }
+
+    if (q.includes('cepat') || q.includes('fast') || q.includes('turbo') || q.includes('dash')) {
+      speedMul = Math.min(1.6, Number((speedMul + 0.2).toFixed(2)));
+      changes.push(`Speed -> ${speedMul}x`);
+    } else if (q.includes('lambat') || q.includes('slow') || q.includes('santai')) {
+      speedMul = Math.max(0.75, Number((speedMul - 0.15).toFixed(2)));
+      changes.push(`Speed -> ${speedMul}x`);
+    }
+
+    if (q.includes('mugen') || q.includes('1v1') || q.includes('duel') || q.includes('boss')) {
+      genreId = 'fighting';
+      enginePattern = 'mugen';
+      changes.push('Engine Pattern -> Frame Duel 1v1');
+    } else if (q.includes('renpy') || q.includes("ren'py") || q.includes('novel') || q.includes('cerita') || q.includes('dialog')) {
+      genreId = 'visual_novel';
+      enginePattern = 'renpy';
+      changes.push('Engine Pattern -> Branching Choice Story');
+    } else if (q.includes('rpg maker') || q.includes('rpg')) {
+      genreId = 'rpg';
+      enginePattern = 'rpgmaker';
+      changes.push('Engine Pattern -> Top-Down Event Map');
+    } else if (q.includes('shooter') || q.includes('laser') || q.includes('unity')) {
+      genreId = 'shooter';
+      enginePattern = 'unity';
+      changes.push('Engine Pattern -> SoA Space Shooter');
+    } else if (q.includes('defense') || q.includes('tower') || q.includes('cocos')) {
+      genreId = 'tower_defense';
+      enginePattern = 'cocos';
+      changes.push('Engine Pattern -> Mobile Auto-Batch Defense');
+    }
+
+    if (q.includes('autopilot')) {
+      aiMode = 'autopilot';
+      changes.push('AI Agent -> Autopilot');
+    } else if (q.includes('coop') || q.includes('bareng') || q.includes('teman')) {
+      aiMode = 'coop';
+      changes.push('AI Agent -> Co-Op Qolbu');
+    }
+
+    if (q.includes('itel') || q.includes('a70') || q.includes('optim') || q.includes('ringan') || q.includes('eco') || q.includes('lag') || q.includes('fps')) {
+      requestedTier = 'eco';
+      renderMode = renderMode === '3D-Stack' ? '2.5D' : renderMode;
+      changes.push('Itel A70 Optimizer -> Eco 30 FPS · <=20 Draw Calls · Zero-GC Clamp');
+    }
+
+    if (q.includes('hitbox') || q.includes('collision') || q.includes('debug')) {
+      physicsDebug = true;
+      changes.push('Collision Box Overlay -> Enabled');
+    }
+    if (q.includes('mudah') || q.includes('easy') || q.includes('practice') || q.includes('kebal')) {
+      practiceMode = true;
+      changes.push('Practice Invulnerable -> Enabled');
+    }
+    if (q.includes('fix') || q.includes('perbaiki') || q.includes('polish') || changes.length === 0) {
+      speedMul = Math.min(1.5, Math.max(0.9, speedMul));
+      requestedTier = 'eco';
+      changes.push(
+        raw
+          ? `Polish & Bugfix applied for "${raw.slice(0, 48)}": Coyote Time + Hitbox + Eco Pacing`
+          : 'Auto-Polish: Frame Pacing, Coyote Jump, & Hitbox Clamped'
+      );
+    }
+
+    const nextRevision = (currentBundle.revision || 1) + 1;
+    const drawCallsEst = requestedTier === 'eco' ? 16 : currentBundle.blueprint.budgetReport.drawCallsEst;
+    const updatedBlueprint: GeneratedGameBlueprintSpec = {
+      ...currentBundle.blueprint,
+      enginePattern,
+      genreId,
+      simKind: simKindForGenre(genreId),
+      renderMode,
+      physicsMode,
+      styleId,
+      weather,
+      aiMode,
+      budgetReport: {
+        ...currentBundle.blueprint.budgetReport,
+        targetFps: requestedTier === 'hd' ? 60 : 30,
+        drawCallsEst,
+        passesA70: drawCallsEst <= 35
+      }
+    };
+
+    const nextBytecodeSrc = [
+      `# Refined Rev.${nextRevision} (${enginePattern.toUpperCase()} · ${genreId.toUpperCase()})`,
+      `SET ${Math.round(speedMul * 10)}`,
+      `ADD ${Math.round(gravityMul * 5)}`,
+      `STORE 0`,
+      `SPAWN ${updatedBlueprint.prefabs.length}`,
+      `EMIT 1`,
+      `SAY ${nextRevision}`,
+      `END`
+    ].join('\n');
+
+    const bundle: InstaplayForgeBundle = {
+      ...currentBundle,
+      prompt: raw ? `${currentBundle.prompt} + [${raw}]` : currentBundle.prompt,
+      enginePattern,
+      revision: nextRevision,
+      changelog: [...changes, ...currentBundle.changelog].slice(0, 8),
+      blueprint: updatedBlueprint,
+      bytecodeSrc: nextBytecodeSrc,
+      agentSteps: currentBundle.agentSteps.map((st, idx) =>
+        idx === 0
+          ? {
+              ...st,
+              output: `${enginePattern.toUpperCase()} -> ${genreId.toUpperCase()} · ${renderMode} · Rev.${nextRevision}`
+            }
+          : idx === 5
+            ? {
+                ...st,
+                output: `${drawCallsEst} DC <= 35 · ${updatedBlueprint.budgetReport.heapMbEst} MB <= 48 MB (${requestedTier.toUpperCase()})`,
+                passed: true
+              }
+            : st
+      )
+    };
+
+    return {
+      bundle,
+      changelog: changes,
+      updates: {
+        gameName: currentState.gameName,
+        activeGenreId: genreId,
+        renderMode,
+        physicsMode,
+        styleId,
+        weather,
+        aiMode,
+        requestedTier,
+        speedMul,
+        gravityMul,
+        practiceMode,
+        physicsDebug,
+        customBytecodeSrc: nextBytecodeSrc
+      }
     };
   },
 

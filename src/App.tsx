@@ -42,7 +42,11 @@ const EngineShellRouter: React.FC = () => {
       {state.shellState !== 'LANDING' && state.shellState !== 'STUDIO' && <GameShellScreen />}
 
       {state.statusBanner && (
-        <div className="fixed inset-x-0 bottom-3 z-50 flex justify-center px-4 pointer-events-none">
+        <div
+          className={`fixed inset-x-0 z-50 flex justify-center px-4 pointer-events-none ${
+            state.shellState === 'PLAYING' ? 'top-28 md:bottom-4 md:top-auto' : 'bottom-16 md:bottom-4'
+          }`}
+        >
           <div
             role="status"
             className="pointer-events-auto flex max-w-md items-center gap-3 rounded-xl border px-4 py-2.5 text-sm shadow-2xl"

@@ -236,7 +236,7 @@ export const StudioGeneratorsTab: React.FC = () => {
 
       {subTab === 1 && (
         <Card className="space-y-3">
-          <h2 className="font-display text-base font-bold">TripoSR / Meshy Low-Poly 3D Mesh Generator</h2>
+          <h2 className="font-display text-base font-bold">Mungil Low-Poly 3D Mesh Generator</h2>
           <TextField label="3D Mesh Prompt" value={meshPrompt} onChange={setMeshPrompt} />
           <div className="grid grid-cols-3 gap-1.5">
             <FilterChip selected={meshCategory === 'character'} onClick={() => setMeshCategory('character')}>

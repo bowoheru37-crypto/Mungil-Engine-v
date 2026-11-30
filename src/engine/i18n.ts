@@ -1,6 +1,7 @@
 import { LanguageCode } from './types';
 
 export interface TabStrings {
+  editor: string;
   play: string;
   scene: string;
   agent: string;
@@ -75,6 +76,7 @@ const idStrings: TranslationStrings = {
   deleteSlot: 'Hapus',
   emptySlot: 'Kosong',
   tabs: {
+    editor: 'Editor 13',
     play: 'Play',
     scene: 'Scene',
     agent: 'AI & MCP',
@@ -119,6 +121,7 @@ const enStrings: TranslationStrings = {
   deleteSlot: 'Delete',
   emptySlot: 'Empty',
   tabs: {
+    editor: '13 Editors',
     play: 'Play',
     scene: 'Scene',
     agent: 'AI & MCP',

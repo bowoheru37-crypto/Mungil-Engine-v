@@ -23,6 +23,42 @@ import { isValidMove, validateMoveBounds } from './qolbuCore';
 import { QolbuSpace3DMath } from './qolbuSpace3D';
 import { SceneHierarchy } from './sceneHierarchy';
 import { StorageRepository } from './storageRepository';
+import {
+  AssetVaultStore,
+  quarantineInspectV4JsonImport,
+  quarantineValidateAssetImport
+} from './assetVault';
+import {
+  checkJsonMessageSize16Kb,
+  FightingInputHistoryRing,
+  MultiplayerRoomSim,
+  sanitizeV4PlayerName,
+  TokenBucketRateLimiter,
+  validateClientInput,
+  validateRoomCode,
+  validateStrictV4RoomCode
+} from './multiplayerProtocol';
+import {
+  autoFixV4ProjectSpec,
+  computeProjectDiff,
+  ImmutableSnapshotHistory,
+  SnapshotRollbackStack,
+  validateGameProjectSpec,
+  validateV4ProjectPipeline
+} from './projectPipeline';
+import {
+  evaluateCapabilitiesVsItelA70,
+  probeRuntimeCapabilities
+} from './runtimeCapabilities';
+import {
+  computeMoveTotalFrames,
+  createDefaultUnifiedEditorConfig,
+  generateSeededEditorMap,
+  paintEditorMapCell,
+  sanitizeUnifiedEditorConfig,
+  updateMoveStateSpec
+} from './editorSuite';
+import { GameSimulation } from './gameSimulation';
 
 test('BytecodeVm compiles extended opcodes, runs loops with CMP/JZ/JMP/STORE/LOAD, and disassembles hex', () => {
   const src = [
@@ -288,9 +324,452 @@ test('Generators.buildStandalonePlayableHtml escapes XSS payloads cleanly', () =
     genreId: 'platformer',
     stylePalette: ['#0b1221', '#38bdf8', '#34d399'],
     level: 1,
-    bytecodeSrc: 'SET 10\nEND'
+    bytecodeSrc: 'SET 10\nEND',
+    weather: 'Hujan',
+    speedMul: 1.2,
+    gravityMul: 0.9,
+    enginePattern: 'mugen'
   });
   assert.equal(html.includes('</script><script>alert(1)'), false);
   assert.ok(html.includes('\\u003c/script\\u003e'));
   assert.ok(html.includes('canvas'));
 });
+
+test('AiMcpAgent routes all 8 engine patterns and refines bundles iteratively for Itel A70', () => {
+  const engines = ['godot', 'unity', 'unreal', 'rpgmaker', 'mugen', 'renpy', 'love2d', 'cocos'] as const;
+  for (const eng of engines) {
+    const forged = AiMcpAgent.runMultiAgentGameForge(`Prompt test ${eng}`, { enginePattern: eng });
+    assert.equal(forged.enginePattern, eng);
+    assert.equal(forged.blueprint.enginePattern, eng);
+    assert.equal(forged.blueprint.budgetReport.passesA70, true);
+    assert.ok(forged.blueprint.budgetReport.drawCallsEst <= 35);
+  }
+
+  const base = AiMcpAgent.runMultiAgentGameForge('Petualangan Desa Fajar', { enginePattern: 'godot' });
+  const refined = AiMcpAgent.refineForgeBundle(
+    base,
+    {
+      gameName: base.blueprint.title,
+      activeGenreId: base.blueprint.genreId,
+      renderMode: '3D-Stack',
+      physicsMode: 'Arcade',
+      styleId: 'pixel',
+      weather: 'Cerah',
+      aiMode: 'coop',
+      requestedTier: 'hd',
+      speedMul: 1,
+      gravityMul: 1
+    },
+    'ubah ke malam hujan cyberpunk duel 1v1 mugen lebih cepat dan optimasi itel a70'
+  );
+
+  assert.equal(refined.bundle.revision, 2);
+  assert.equal(refined.updates.styleId, 'cyberpunk');
+  assert.equal(refined.updates.weather, 'Hujan');
+  assert.equal(refined.updates.activeGenreId, 'fighting');
+  assert.equal(refined.bundle.enginePattern, 'mugen');
+  assert.equal(refined.updates.requestedTier, 'eco');
+  assert.equal(refined.updates.renderMode, '2.5D'); // Eco clamped down from 3D-Stack
+  assert.ok(refined.updates.speedMul > 1);
+  assert.ok(refined.changelog.length >= 4);
+});
+
+test('Generators encodeGameSharePayload and decodeGameSharePayload roundtrip safely and block tampering', () => {
+  const payload = {
+    v: 1 as const,
+    title: 'Pendekar Cyber <script>',
+    prompt: 'MUGEN 1v1 Anime Duel Hujan Neon',
+    enginePattern: 'mugen' as const,
+    genreId: 'fighting',
+    renderMode: '2.5D' as const,
+    physicsMode: 'Arcade' as const,
+    styleId: 'cyberpunk' as const,
+    weather: 'Hujan' as const,
+    aiMode: 'coop' as const,
+    activeLevel: 3,
+    speedMul: 1.25,
+    gravityMul: 0.9
+  };
+
+  const token = Generators.encodeGameSharePayload(payload);
+  assert.ok(token.length > 20 && !token.includes('=') && !token.includes('+'));
+
+  const decoded = Generators.decodeGameSharePayload(`https://mungil.app/#g=${token}&play=1`);
+  assert.ok(decoded !== null);
+  assert.equal(decoded!.title, 'Pendekar Cyber script');
+  assert.equal(decoded!.enginePattern, 'mugen');
+  assert.equal(decoded!.styleId, 'cyberpunk');
+  assert.equal(decoded!.weather, 'Hujan');
+  assert.equal(decoded!.activeLevel, 3);
+  assert.equal(decoded!.speedMul, 1.25);
+
+  const targets = Generators.buildSocialShareTargets(decoded!, `https://mungil.app/#g=${token}`);
+  assert.equal(targets.length, 4);
+  assert.ok(targets[0].href.startsWith('https://wa.me/?text='));
+
+  assert.equal(Generators.decodeGameSharePayload('#g=invalid_corrupt_base64!!!'), null);
+  assert.equal(Generators.decodeGameSharePayload(''), null);
+});
+
+test('ProjectPipeline validates specs, computes field diffs, and performs bounded SnapshotRollbackStack undo', () => {
+  const checked = validateGameProjectSpec({
+    gameName: '<script>alert(1)</script> Cyber Quest',
+    speedMul: 99,
+    gravityMul: Number.NaN,
+    styleId: 'cyberpunk',
+    renderMode: '2.5D'
+  });
+  assert.equal(checked.valid, false);
+  assert.equal(checked.sanitized.speedMul, 2);
+  assert.equal(checked.sanitized.gravityMul, 1);
+  assert.equal(checked.sanitized.gameName.includes('<script'), false);
+
+  const stack = new SnapshotRollbackStack(4);
+  const v1 = validateGameProjectSpec({ gameName: 'Alpha', styleId: 'pixel', renderMode: '2D' }).sanitized;
+  const v2 = validateGameProjectSpec({ gameName: 'Alpha', styleId: 'cyberpunk', renderMode: '2.5D' }).sanitized;
+  const diffs = computeProjectDiff(v1, v2);
+  assert.equal(diffs.length, 2);
+
+  stack.pushSnapshot(1, 'Initial Pixel', v1);
+  stack.pushSnapshot(2, 'Neon Pass', v2);
+  assert.equal(stack.size(), 2);
+
+  const popped = stack.popLatest();
+  assert.ok(popped !== null);
+  assert.equal(popped!.styleId, 'cyberpunk');
+  const reverted = stack.popLatest();
+  assert.equal(reverted!.styleId, 'pixel');
+  assert.equal(stack.size(), 0);
+});
+
+test('AssetVault quarantine blocks unsafe scripts/oversized/malformed JSON and performs LRU byte eviction', async () => {
+  const badXss = quarantineValidateAssetImport({
+    name: 'evil.json',
+    kind: 'project_json',
+    rawText: '{"title":"<script>eval(1)</script>"}'
+  });
+  assert.equal(badXss.accepted, false);
+
+  const badJson = quarantineValidateAssetImport({
+    name: 'broken.json',
+    kind: 'save_slot',
+    rawText: '{not valid json'
+  });
+  assert.equal(badJson.accepted, false);
+
+  const vault = new AssetVaultStore(4096); // 4 KB test cap
+  const payloadA = JSON.stringify({ data: 'A'.repeat(2400) });
+  const payloadB = JSON.stringify({ data: 'B'.repeat(2400) });
+  const r1 = await vault.putValidated('k1', { name: 'a.json', kind: 'project_json', rawText: payloadA });
+  assert.equal(r1.ok, true);
+  const r2 = await vault.putValidated('k2', { name: 'b.json', kind: 'project_json', rawText: payloadB });
+  assert.equal(r2.ok, true);
+  assert.equal(r2.evicted, 1); // k1 evicted under LRU budget
+  assert.equal(vault.get('k1'), null);
+  assert.ok(vault.get('k2') !== null);
+});
+
+test('MultiplayerRoomSim enforces authoritative shard/boss state, room limits, and anti-flood input validation', () => {
+  assert.equal(validateRoomCode('abc'), null);
+  assert.equal(validateRoomCode('lentera1'), 'LENTERA1');
+  assert.equal(validateClientInput({ moveX: Number.NaN, moveY: 0 }), null);
+
+  const room = new MultiplayerRoomSim('LENTERA1', 2);
+  assert.equal(room.addPlayer('p1', 'Bowo').ok, true);
+  assert.equal(room.addPlayer('p2', 'Luma').ok, true);
+  assert.equal(room.addPlayer('p3', 'Extra').ok, false); // capped at 2
+
+  assert.equal(room.applyPlayerInput('p1', { moveX: 1, moveY: 0, attack: true, dash: false }, 1000), true);
+  assert.equal(room.applyPlayerInput('p1', { moveX: 1, moveY: 0, attack: false, dash: false }, 1005), false); // flood guard
+
+  for (let i = 0; i < 40; i++) room.step(0.05);
+  const snap = room.toSnapshot();
+  assert.equal(snap.players.length, 2);
+  assert.equal(snap.tick, 40);
+  assert.ok(snap.players[0].x > 56);
+
+  const caps = probeRuntimeCapabilities();
+  assert.ok(caps.policyNote.includes('Policy Target'));
+});
+
+test('EditorSuite sanitizes bounds, paints/generates deterministic maps, and updates move FSM specs', () => {
+  const def = createDefaultUnifiedEditorConfig();
+  const sanitized = sanitizeUnifiedEditorConfig({
+    physics: {
+      ...def.physics,
+      gravityScale: 99,
+      jumpImpulse: Number.NaN,
+      airDrag: -5
+    },
+    camera: {
+      ...def.camera,
+      fovDeg: 200,
+      zoom: 0.1
+    },
+    character: {
+      ...def.character,
+      primaryColor: 'not-a-color'
+    },
+    audio: {
+      ...def.audio,
+      bpm: 999
+    }
+  });
+
+  assert.equal(sanitized.physics.gravityScale, 2.5);
+  assert.equal(sanitized.physics.jumpImpulse, def.physics.jumpImpulse);
+  assert.equal(sanitized.physics.airDrag, 0.08);
+  assert.equal(sanitized.camera.fovDeg, 95);
+  assert.equal(sanitized.camera.zoom, 0.75);
+  assert.equal(sanitized.character.primaryColor, def.character.primaryColor);
+  assert.equal(sanitized.audio.bpm, 180);
+
+  const painted = paintEditorMapCell(def, 3, 2, 2, 4);
+  assert.equal(painted.map.cells[2 * 12 + 3], 2);
+  assert.equal(painted.map.heights[2 * 12 + 3], 4);
+
+  const genA = generateSeededEditorMap(def, 1234, 'storm');
+  const genB = generateSeededEditorMap(def, 1234, 'storm');
+  assert.deepEqual(genA.map.cells, genB.map.cells);
+  assert.equal(genA.map.biome, 'storm');
+
+  const updatedMove = updateMoveStateSpec(def, 'attack', { startupFrames: 4, activeFrames: 12, damage: 40 });
+  assert.equal(updatedMove.moves.states.attack.damage, 40);
+  assert.equal(computeMoveTotalFrames(updatedMove.moves.states.attack), 4 + 12 + def.moves.states.attack.recoveryFrames);
+});
+
+test('GameSimulation wires UnifiedEditorConfig customPlatforms, jumpImpulse, and doubleJumpEnabled at runtime', () => {
+  const baseCfg = createDefaultUnifiedEditorConfig();
+  const edited = paintEditorMapCell(
+    {
+      ...baseCfg,
+      map: { ...baseCfg.map, customSolidEnabled: true },
+      physics: { ...baseCfg.physics, jumpImpulse: 440 },
+      moves: { ...baseCfg.moves, doubleJumpEnabled: true }
+    },
+    1,
+    3,
+    2,
+    3
+  );
+
+  const world = GameSimulation.createLevelWorld(1, 'platformer', null, edited);
+  assert.ok(world.customPlatforms.length >= 1);
+  assert.equal(world.doubleJumpsLeft, 1);
+
+  GameSimulation.stepGameWorld(
+    world,
+    {
+      moveX: 0,
+      moveY: 0,
+      jumpPressed: true,
+      jumpHeld: true,
+      attackPressed: false,
+      dashPressed: false,
+      burstPressed: false,
+      potionPressed: false
+    },
+    0.016,
+    {
+      physicsMode: 'Arcade',
+      aiMode: 'off',
+      speedMul: 1,
+      gravityMul: 1,
+      weather: 'Cerah',
+      tier: 'mid',
+      editorConfig: edited
+    }
+  );
+  assert.ok(world.player.vy < -350);
+});
+
+test('MUNGIL v4 Pipeline validates fail-closed bounds, QA budgets, 12x8 map, and autoFixV4ProjectSpec repairs all errors', () => {
+  const invalidSpec = {
+    gameName: '<script>x</script>',
+    activeGenreId: 'unknown_genre',
+    renderMode: '2.5D' as const,
+    physicsMode: 'Arcade' as const,
+    styleId: 'pixel' as const,
+    weather: 'Cerah' as const,
+    cameraPreset: 'follow_3_4' as const,
+    speed: 25,
+    gravity: 4,
+    hp: 1500,
+    damage: 250,
+    mapCells: [1, 2, 3],
+    entitiesCount: 75,
+    particlesCount: 120,
+    jsonDepth: 7
+  };
+
+  const failRes = validateV4ProjectPipeline(invalidSpec);
+  assert.equal(failRes.passed, false);
+  assert.ok(failRes.errors.length >= 6);
+  assert.equal(failRes.qaBudget.withinBudget, false);
+  assert.equal(failRes.planSteps[6].status, 'blocked');
+
+  const fixed = autoFixV4ProjectSpec(invalidSpec);
+  const passRes = validateV4ProjectPipeline(fixed);
+  assert.equal(passRes.passed, true);
+  assert.equal(fixed.mapCells.length, 96);
+  assert.ok(fixed.speed >= 1 && fixed.speed <= 15);
+  assert.ok(fixed.gravity >= 0.2 && fixed.gravity <= 2);
+  assert.ok(fixed.hp >= 1 && fixed.hp <= 999);
+  assert.ok(fixed.damage >= 0 && fixed.damage <= 100);
+  assert.equal(passRes.qaBudget.withinBudget, true);
+  assert.equal(passRes.planSteps[6].status, 'ok');
+});
+
+test('MUNGIL v4 ImmutableSnapshotHistory enforces deep copy, undo/redo/rollback, 20-count cap, and 800KB memory cap', () => {
+  const hist = new ImmutableSnapshotHistory<{ title: string; pad?: string }>(20, 800);
+  const draft = { title: 'V1' };
+  const s1 = hist.commit('Init', 'First', draft);
+  draft.title = 'MutatedExternally';
+  assert.equal(hist.list()[0].payload.title, 'V1'); // deep copy preserved
+
+  for (let i = 2; i <= 24; i++) {
+    hist.commit('Edit', `Step ${i}`, { title: `V${i}` });
+  }
+  assert.equal(hist.size(), 20); // max 20 snapshots
+
+  assert.equal(hist.canUndo(), true);
+  const prev = hist.undo();
+  assert.ok(prev !== null);
+  assert.equal(prev!.payload.title, 'V23');
+  assert.equal(hist.canRedo(), true);
+  const redone = hist.redo();
+  assert.equal(redone!.payload.title, 'V24');
+
+  const firstId = hist.list()[0].id;
+  const rolled = hist.rollbackTo(firstId);
+  assert.ok(rolled !== null && rolled.id !== s1.id);
+
+  // Memory cap eviction: commit large ~250KB entries and verify total stays <= 800KB
+  const bigHist = new ImmutableSnapshotHistory<{ blob: string }>(20, 800);
+  const chunk = 'X'.repeat(250 * 1024);
+  for (let i = 0; i < 6; i++) {
+    bigHist.commit('Big', `Big ${i}`, { blob: chunk });
+  }
+  assert.ok(bigHist.totalBytes() <= 800 * 1024);
+  assert.ok(bigHist.size() <= 3);
+
+  bigHist.clear();
+  assert.equal(bigHist.size(), 0);
+});
+
+test('MUNGIL v4 Quarantine import blocks >512KB, .html/.js/.exe, depth>5, non-allowlist keys, XSS, and sanitizes valid JSON', () => {
+  assert.equal(
+    quarantineInspectV4JsonImport({ name: 'index.html', rawText: '{"gameName":"Ok"}' }).status,
+    'Ditolak'
+  );
+  assert.equal(
+    quarantineInspectV4JsonImport({ name: 'hack.js', rawText: '{"gameName":"Ok"}' }).status,
+    'Ditolak'
+  );
+  assert.equal(
+    quarantineInspectV4JsonImport({ name: 'huge.json', rawText: JSON.stringify({ gameName: 'A'.repeat(530 * 1024) }) }).status,
+    'Ditolak'
+  );
+  assert.equal(
+    quarantineInspectV4JsonImport({ name: 'deep.json', rawText: '{"data":{"a":{"b":{"c":{"d":{"e":1}}}}}}' }).status,
+    'Ditolak'
+  );
+  assert.equal(
+    quarantineInspectV4JsonImport({ name: 'badkey.json', rawText: '{"evilSecretKey":"123"}' }).status,
+    'Ditolak'
+  );
+  assert.equal(
+    quarantineInspectV4JsonImport({ name: 'xss.json', rawText: '{"gameName":"<script>eval(1)</script>"}' }).status,
+    'Ditolak'
+  );
+
+  const clean = quarantineInspectV4JsonImport({
+    name: 'aman.json',
+    mimeType: 'application/json',
+    rawText: JSON.stringify({ gameName: 'Bowo "Lentera" > 1', activeGenreId: 'platformer', speedMul: 1.2 })
+  });
+  assert.equal(clean.status, 'Lolos');
+  assert.equal(clean.accepted, true);
+  assert.equal(clean.sanitizedData?.gameName, 'Bowo Lentera  1');
+});
+
+test('MUNGIL v4 Capability evaluation, strict multiplayer rate limiter (10/s), 16KB guard, 12-frame ring, and Local 2P Pong/Fighting work accurately', () => {
+  const caps = probeRuntimeCapabilities();
+  const report = evaluateCapabilitiesVsItelA70(caps);
+  assert.ok(report.score >= 0 && report.score <= 100);
+  assert.equal(report.checks.length, 10);
+  assert.equal(report.recommendedFps, 30);
+
+  assert.equal(validateStrictV4RoomCode('ab'), null);
+  assert.equal(validateStrictV4RoomCode('TOOLONG7'), null);
+  assert.equal(validateStrictV4RoomCode('mung1'), 'MUNG1');
+  assert.equal(sanitizeV4PlayerName('<b>Bowo_99!</b>'), 'bBowo99b'.slice(0, 12));
+  assert.equal(checkJsonMessageSize16Kb({ ok: true }).ok, true);
+  assert.equal(checkJsonMessageSize16Kb({ big: 'Z'.repeat(18 * 1024) }).ok, false);
+
+  const limiter = new TokenBucketRateLimiter(10, 1000);
+  for (let i = 0; i < 10; i++) {
+    assert.equal(limiter.tryConsume(1000).allowed, true);
+  }
+  const blocked = limiter.tryConsume(1000);
+  assert.equal(blocked.allowed, false);
+  assert.ok(blocked.warning !== null);
+
+  const ring = new FightingInputHistoryRing(12);
+  for (let i = 1; i <= 15; i++) {
+    ring.push({ tick: i, timestampMs: i * 16, moveX: 1, moveY: 0, attack: true, dash: false, jump: false });
+  }
+  assert.equal(ring.size(), 12);
+  assert.equal(ring.list()[0].tick, 4);
+
+  // Local 2P Pong + Fighting simulation checks
+  const pongWorld = GameSimulation.createLevelWorld(1, null, 'pong');
+  assert.equal(pongWorld.simKind, 'PONG');
+  assert.ok(pongWorld.pongBall !== null && pongWorld.p2Player !== null);
+  const startBallX = pongWorld.pongBall!.x;
+  GameSimulation.stepGameWorld(
+    pongWorld,
+    {
+      moveX: 0,
+      moveY: 1,
+      p2MoveY: -1,
+      jumpPressed: false,
+      jumpHeld: false,
+      attackPressed: false,
+      dashPressed: false,
+      burstPressed: false
+    },
+    0.033,
+    { physicsMode: 'Arcade', renderMode: '2D', weather: 'Cerah', practiceMode: false, speedMul: 1, gravityMul: 1, eventRules: [] },
+    'off'
+  );
+  assert.notEqual(pongWorld.pongBall!.x, startBallX);
+
+  const fightWorld = GameSimulation.createLevelWorld(1, null, 'fighting');
+  fightWorld.local2pActive = true;
+  assert.ok(fightWorld.p2Player !== null);
+  fightWorld.p2Player!.x = fightWorld.player.x + 20;
+  fightWorld.p2Player!.y = fightWorld.player.y;
+  GameSimulation.stepGameWorld(
+    fightWorld,
+    {
+      moveX: 0,
+      moveY: 0,
+      p2MoveX: -1,
+      p2MoveY: 0,
+      p2AttackPressed: true,
+      jumpPressed: false,
+      jumpHeld: false,
+      attackPressed: true,
+      dashPressed: false,
+      burstPressed: false
+    },
+    0.033,
+    { physicsMode: 'Arcade', renderMode: '2D', weather: 'Cerah', practiceMode: false, speedMul: 1, gravityMul: 1, eventRules: [] },
+    'off'
+  );
+  assert.ok(fightWorld.p2Player!.hp < 100);
+});
+
+
+

@@ -1,6 +1,11 @@
 import { STARTER_WIZARD_GAMES } from './aiMcpAgent';
 import { BytecodeVm } from './bytecodeVm';
 import {
+  createDefaultUnifiedEditorConfig,
+  sanitizeUnifiedEditorConfig,
+  UnifiedEditorConfig
+} from './editorSuite';
+import {
   AnalyticsSummary,
   ArtStyleId,
   AuthProfile,
@@ -14,6 +19,7 @@ import {
 
 const KEY_SAVE_PREFIX = 'mungil_v7_save_';
 const KEY_TOUCH = 'mungil_v7_touch';
+const KEY_EDITOR_CONFIG = 'mungil_v7_editor_config';
 const KEY_ANALYTICS = 'mungil_v7_analytics';
 const KEY_AUTH = 'mungil_v7_auth';
 const KEY_PIXEL_GRID = 'mungil_v7_pixel_grid';
@@ -239,6 +245,20 @@ export const StorageRepository = {
 
   saveTouchConfig(cfg: TouchControlConfig): void {
     writeItem(KEY_TOUCH, JSON.stringify(cfg));
+  },
+
+  loadEditorConfig(): UnifiedEditorConfig {
+    const raw = readItem(KEY_EDITOR_CONFIG);
+    if (!raw) return createDefaultUnifiedEditorConfig();
+    try {
+      return sanitizeUnifiedEditorConfig(JSON.parse(raw) as Partial<UnifiedEditorConfig>);
+    } catch {
+      return createDefaultUnifiedEditorConfig();
+    }
+  },
+
+  saveEditorConfig(cfg: UnifiedEditorConfig): void {
+    writeItem(KEY_EDITOR_CONFIG, JSON.stringify(sanitizeUnifiedEditorConfig(cfg)));
   },
 
   loadAnalytics(): AnalyticsSummary {

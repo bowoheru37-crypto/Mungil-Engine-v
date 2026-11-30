@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Activity, Camera, Pause, Play, RefreshCw, Wrench, X } from 'lucide-react';
+import { Activity, Camera, Film, Pause, Play, RefreshCw, Wrench, X } from 'lucide-react';
 import { GameCanvasRenderers } from '../canvas/gameCanvasRenderers';
 import { FramePacingProbe, FramePacingReport } from '../engine/architecture12Layers';
 import { ArtStyles } from '../engine/artStyles';
@@ -132,6 +132,7 @@ const ActionTouchButton: React.FC<{
 export const GameShellScreen: React.FC = () => {
   const {
     state,
+    runtimeCaps,
     activeWorldRef,
     openStudioTab,
     backToLanding,
@@ -143,6 +144,8 @@ export const GameShellScreen: React.FC = () => {
     chooseVnOption,
     saveProgress,
     loadProgress,
+    setRecordedClip,
+    markV4Checkpoint,
     showBanner
   } = useEngineStore();
 
@@ -153,16 +156,47 @@ export const GameShellScreen: React.FC = () => {
   const [showProfiler, setShowProfiler] = useState(false);
   const [profilerStats, setProfilerStats] = useState<FramePacingReport>(() => probeRef.current.getReport());
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
+  const [recordingClip, setRecordingClip] = useState(false);
+  const [recordElapsedSec, setRecordElapsedSec] = useState(0);
+  const [showClipPreview, setShowClipPreview] = useState(false);
+  const [activeInputKind, setActiveInputKind] = useState<'Sentuh' | 'Keyboard' | 'Gamepad'>('Sentuh');
+  const [gamepadInfo, setGamepadInfo] = useState<{ connected: boolean; name: string }>({
+    connected: false,
+    name: ''
+  });
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordStopTimerRef = useRef<number | null>(null);
+  const recordStartMsRef = useRef<number>(0);
 
-  // Zero-allocation simulation refs
+  // Zero-allocation simulation refs (Keyboard + Touch + HTML5 Gamepad + Local 2P)
   const touchMoveRef = useRef({ x: 0, y: 0 });
   const keyStateRef = useRef({ left: false, right: false, up: false, down: false });
+  const p2KeyStateRef = useRef({ left: false, right: false, up: false, down: false });
+  const p2TouchMoveRef = useRef({ x: 0, y: 0 });
+  const padMoveRef = useRef({ x: 0, y: 0 });
+  const prevPadButtonsRef = useRef<{
+    jump: boolean;
+    atk: boolean;
+    dash: boolean;
+    pause: boolean;
+    start: boolean;
+    potion: boolean;
+  }>({
+    jump: false,
+    atk: false,
+    dash: false,
+    pause: false,
+    start: false,
+    potion: false
+  });
   const queuedRef = useRef({
     jumpPressed: false,
     jumpHoldFrames: 0,
     attackPressed: false,
     dashPressed: false,
-    burstPressed: false
+    burstPressed: false,
+    p2AttackPressed: false,
+    p2DashPressed: false
   });
   const latestStateRef = useRef(state);
   latestStateRef.current = state;
@@ -173,6 +207,48 @@ export const GameShellScreen: React.FC = () => {
     }
   };
 
+  // Listen for Gamepad connect/disconnect events
+  useEffect(() => {
+    const syncConnected = () => {
+      if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') return;
+      const pads = navigator.getGamepads();
+      const first = pads ? Array.from(pads).find((p) => p && p.connected) : null;
+      if (first) {
+        setGamepadInfo({ connected: true, name: first.id || 'Gamepad' });
+        markV4Checkpoint('gamepad', true);
+      }
+    };
+    const onPadConnect = (e: GamepadEvent) => {
+      setGamepadInfo({ connected: true, name: e.gamepad.id || 'Gamepad' });
+      setActiveInputKind('Gamepad');
+      markV4Checkpoint('gamepad', true);
+      showBanner(`Gamepad terhubung: ${e.gamepad.id || 'Controller'}`);
+    };
+    const onPadDisconnect = () => {
+      setGamepadInfo({ connected: false, name: '' });
+    };
+    syncConnected();
+    window.addEventListener('gamepadconnected', onPadConnect);
+    window.addEventListener('gamepaddisconnected', onPadDisconnect);
+    return () => {
+      window.removeEventListener('gamepadconnected', onPadConnect);
+      window.removeEventListener('gamepaddisconnected', onPadDisconnect);
+    };
+  }, [markV4Checkpoint, showBanner]);
+
+  // Recording elapsed timer (max 10s)
+  useEffect(() => {
+    if (!recordingClip) {
+      setRecordElapsedSec(0);
+      return;
+    }
+    const id = window.setInterval(() => {
+      const sec = Math.min(10, Math.max(1, Math.ceil((Date.now() - recordStartMsRef.current) / 1000)));
+      setRecordElapsedSec(sec);
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [recordingClip]);
+
   // Clear stuck inputs on blur or tab switch; pause probe cleanly
   useEffect(() => {
     const clearInputs = () => {
@@ -180,8 +256,14 @@ export const GameShellScreen: React.FC = () => {
       keyStateRef.current.right = false;
       keyStateRef.current.up = false;
       keyStateRef.current.down = false;
+      p2KeyStateRef.current.left = false;
+      p2KeyStateRef.current.right = false;
+      p2KeyStateRef.current.up = false;
+      p2KeyStateRef.current.down = false;
       touchMoveRef.current.x = 0;
       touchMoveRef.current.y = 0;
+      p2TouchMoveRef.current.x = 0;
+      p2TouchMoveRef.current.y = 0;
       probeRef.current.markPaused();
     };
     const onVisibility = () => {
@@ -195,7 +277,7 @@ export const GameShellScreen: React.FC = () => {
     };
   }, []);
 
-  // Keyboard bindings including Title Enter/Space launch
+  // Keyboard bindings including Title Enter/Space launch & Local 2P split keys
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName)) return;
@@ -221,33 +303,72 @@ export const GameShellScreen: React.FC = () => {
       }
 
       if (latestStateRef.current.shellState !== 'PLAYING') return;
-      if (e.code === 'ArrowLeft' || e.code === 'KeyA') keyStateRef.current.left = true;
-      if (e.code === 'ArrowRight' || e.code === 'KeyD') keyStateRef.current.right = true;
-      if (e.code === 'ArrowUp' || e.code === 'KeyW') {
-        keyStateRef.current.up = true;
-        if (!e.repeat) {
-          queuedRef.current.jumpPressed = true;
-          queuedRef.current.jumpHoldFrames = 8;
+      setActiveInputKind('Keyboard');
+      const ioCfg = latestStateRef.current.editorConfig.io;
+      const is2P = Boolean(latestStateRef.current.local2pMode);
+
+      if (is2P) {
+        if (e.code === 'KeyA') keyStateRef.current.left = true;
+        if (e.code === 'KeyD') keyStateRef.current.right = true;
+        if (e.code === 'KeyW') {
+          keyStateRef.current.up = true;
+          if (!e.repeat) {
+            queuedRef.current.jumpPressed = true;
+            queuedRef.current.jumpHoldFrames = 8;
+          }
         }
+        if (e.code === 'KeyS') keyStateRef.current.down = true;
+        if (e.code === 'ArrowLeft') p2KeyStateRef.current.left = true;
+        if (e.code === 'ArrowRight') p2KeyStateRef.current.right = true;
+        if (e.code === 'ArrowUp') p2KeyStateRef.current.up = true;
+        if (e.code === 'ArrowDown') p2KeyStateRef.current.down = true;
+        if ((e.code === 'Enter' || e.code === 'Period') && !e.repeat) queuedRef.current.p2AttackPressed = true;
+        if ((e.code === 'Slash' || e.code === 'ShiftRight') && !e.repeat) queuedRef.current.p2DashPressed = true;
+        if (e.code === 'KeyF' && !e.repeat) queuedRef.current.attackPressed = true;
+        if (e.code === 'KeyG' && !e.repeat) queuedRef.current.dashPressed = true;
+      } else {
+        if (e.code === 'ArrowLeft' || e.code === 'KeyA' || e.code === ioCfg.moveLeftKey) keyStateRef.current.left = true;
+        if (e.code === 'ArrowRight' || e.code === 'KeyD' || e.code === ioCfg.moveRightKey) keyStateRef.current.right = true;
+        if (e.code === 'ArrowUp' || e.code === 'KeyW') {
+          keyStateRef.current.up = true;
+          if (!e.repeat) {
+            queuedRef.current.jumpPressed = true;
+            queuedRef.current.jumpHoldFrames = 8;
+          }
+        }
+        if (e.code === 'ArrowDown' || e.code === 'KeyS') keyStateRef.current.down = true;
       }
-      if (e.code === 'ArrowDown' || e.code === 'KeyS') keyStateRef.current.down = true;
-      if (e.code === 'Space') {
+
+      if (e.code === 'Space' || e.code === ioCfg.jumpKey) {
         e.preventDefault();
         if (!e.repeat) {
           queuedRef.current.jumpPressed = true;
           queuedRef.current.jumpHoldFrames = 8;
         }
       }
-      if ((e.code === 'KeyJ' || e.code === 'KeyZ') && !e.repeat) queuedRef.current.attackPressed = true;
-      if ((e.code === 'KeyK' || e.code === 'KeyX') && !e.repeat) queuedRef.current.dashPressed = true;
-      if ((e.code === 'KeyL' || e.code === 'KeyC') && !e.repeat) queuedRef.current.burstPressed = true;
-      if (e.code === 'KeyH' && !e.repeat) triggerPotion();
+      if ((e.code === 'KeyJ' || e.code === 'KeyZ' || e.code === ioCfg.attackKey) && !e.repeat) queuedRef.current.attackPressed = true;
+      if ((e.code === 'KeyK' || e.code === 'KeyX' || e.code === ioCfg.dashKey) && !e.repeat) queuedRef.current.dashPressed = true;
+      if ((e.code === 'KeyL' || e.code === 'KeyC' || e.code === ioCfg.burstKey) && !e.repeat) queuedRef.current.burstPressed = true;
+      if ((e.code === 'KeyH' || e.code === ioCfg.potionKey) && !e.repeat) triggerPotion();
     };
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code === 'ArrowLeft' || e.code === 'KeyA') keyStateRef.current.left = false;
-      if (e.code === 'ArrowRight' || e.code === 'KeyD') keyStateRef.current.right = false;
-      if (e.code === 'ArrowUp' || e.code === 'KeyW') keyStateRef.current.up = false;
-      if (e.code === 'ArrowDown' || e.code === 'KeyS') keyStateRef.current.down = false;
+      const ioCfg = latestStateRef.current.editorConfig.io;
+      const is2P = Boolean(latestStateRef.current.local2pMode);
+      if (is2P) {
+        if (e.code === 'KeyA') keyStateRef.current.left = false;
+        if (e.code === 'KeyD') keyStateRef.current.right = false;
+        if (e.code === 'KeyW') keyStateRef.current.up = false;
+        if (e.code === 'KeyS') keyStateRef.current.down = false;
+        if (e.code === 'ArrowLeft') p2KeyStateRef.current.left = false;
+        if (e.code === 'ArrowRight') p2KeyStateRef.current.right = false;
+        if (e.code === 'ArrowUp') p2KeyStateRef.current.up = false;
+        if (e.code === 'ArrowDown') p2KeyStateRef.current.down = false;
+      } else {
+        if (e.code === 'ArrowLeft' || e.code === 'KeyA' || e.code === ioCfg.moveLeftKey) keyStateRef.current.left = false;
+        if (e.code === 'ArrowRight' || e.code === 'KeyD' || e.code === ioCfg.moveRightKey) keyStateRef.current.right = false;
+        if (e.code === 'ArrowUp' || e.code === 'KeyW') keyStateRef.current.up = false;
+        if (e.code === 'ArrowDown' || e.code === 'KeyS') keyStateRef.current.down = false;
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
@@ -301,7 +422,8 @@ export const GameShellScreen: React.FC = () => {
         cur.physicsDebug,
         cur.styleOverrides,
         cur.hybridMode,
-        cur.perspectiveConnector
+        cur.perspectiveConnector,
+        cur.editorConfig
       );
       ctx.restore();
     };
@@ -335,16 +457,92 @@ export const GameShellScreen: React.FC = () => {
           practiceMode: cur.practiceMode,
           speedMul: cur.speedMul,
           gravityMul: cur.gravityMul,
-          eventRules: cur.eventRules
+          eventRules: cur.eventRules,
+          editorConfig: cur.editorConfig
         };
 
         let steps = 0;
         const allEvents: SimEvent[] = [];
+
+        // Poll standard HTML5 Gamepad controller (A=Jump, B=Atk, X=Dash, Y=Pause, Start=Start/Resume)
+        if (cur.editorConfig.io.autoPollGamepad && typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function') {
+          const pads = navigator.getGamepads();
+          const gp = pads ? Array.from(pads).find((p) => p && p.connected) : null;
+          if (gp) {
+            const dz = cur.editorConfig.io.gamepadDeadzone ?? cur.touchConfig.deadzone;
+            const dpadX = (gp.buttons[15]?.pressed ? 1 : 0) - (gp.buttons[14]?.pressed ? 1 : 0);
+            const dpadY = (gp.buttons[13]?.pressed ? 1 : 0) - (gp.buttons[12]?.pressed ? 1 : 0);
+            const stickX = Math.abs(gp.axes[0] ?? 0) > dz ? gp.axes[0] : 0;
+            const stickY = Math.abs(gp.axes[1] ?? 0) > dz ? gp.axes[1] : 0;
+            padMoveRef.current.x = Math.max(-1, Math.min(1, dpadX !== 0 ? dpadX : stickX));
+            padMoveRef.current.y = Math.max(-1, Math.min(1, dpadY !== 0 ? dpadY : stickY));
+
+            const jumpDown = Boolean(gp.buttons[0]?.pressed); // A
+            const atkDown = Boolean(gp.buttons[1]?.pressed); // B
+            const dashDown = Boolean(gp.buttons[2]?.pressed); // X
+            const pauseDown = Boolean(gp.buttons[3]?.pressed); // Y
+            const startDown = Boolean(gp.buttons[9]?.pressed); // Start
+            const potDown = Boolean(gp.buttons[5]?.pressed);
+
+            const anyActive =
+              Math.abs(padMoveRef.current.x) > 0 ||
+              Math.abs(padMoveRef.current.y) > 0 ||
+              jumpDown ||
+              atkDown ||
+              dashDown ||
+              pauseDown ||
+              startDown;
+            if (anyActive) {
+              setActiveInputKind('Gamepad');
+              markV4Checkpoint('gamepad', true);
+            }
+
+            const prev = prevPadButtonsRef.current;
+            if (jumpDown && !prev.jump) {
+              queuedRef.current.jumpPressed = true;
+              queuedRef.current.jumpHoldFrames = 8;
+            }
+            if (atkDown && !prev.atk) queuedRef.current.attackPressed = true;
+            if (dashDown && !prev.dash) queuedRef.current.dashPressed = true;
+            if (pauseDown && !prev.pause) pauseGame();
+            if (startDown && !prev.start) pauseGame();
+            if (potDown && !prev.potion) triggerPotion();
+
+            prev.jump = jumpDown;
+            prev.atk = atkDown;
+            prev.dash = dashDown;
+            prev.pause = pauseDown;
+            prev.start = startDown;
+            prev.potion = potDown;
+          } else {
+            padMoveRef.current.x = 0;
+            padMoveRef.current.y = 0;
+          }
+        } else {
+          padMoveRef.current.x = 0;
+          padMoveRef.current.y = 0;
+        }
+
         while (accum >= fixedDt && steps < QolbuConstants.MAX_CATCHUP_STEPS) {
           const kx = (keyStateRef.current.right ? 1 : 0) - (keyStateRef.current.left ? 1 : 0);
           const ky = (keyStateRef.current.down ? 1 : 0) - (keyStateRef.current.up ? 1 : 0);
-          const mx = Math.abs(kx) > 0 ? kx : touchMoveRef.current.x;
-          const my = Math.abs(ky) > 0 ? ky : touchMoveRef.current.y;
+          const mx =
+            Math.abs(kx) > 0
+              ? kx
+              : Math.abs(padMoveRef.current.x) > 0
+                ? padMoveRef.current.x
+                : touchMoveRef.current.x;
+          const my =
+            Math.abs(ky) > 0
+              ? ky
+              : Math.abs(padMoveRef.current.y) > 0
+                ? padMoveRef.current.y
+                : touchMoveRef.current.y;
+
+          const p2kx = (p2KeyStateRef.current.right ? 1 : 0) - (p2KeyStateRef.current.left ? 1 : 0);
+          const p2ky = (p2KeyStateRef.current.down ? 1 : 0) - (p2KeyStateRef.current.up ? 1 : 0);
+          const p2mx = Math.abs(p2kx) > 0 ? p2kx : p2TouchMoveRef.current.x;
+          const p2my = Math.abs(p2ky) > 0 ? p2ky : p2TouchMoveRef.current.y;
 
           const input: SimInput = {
             moveX: mx,
@@ -353,13 +551,19 @@ export const GameShellScreen: React.FC = () => {
             jumpHeld: queuedRef.current.jumpHoldFrames > 0,
             attackPressed: queuedRef.current.attackPressed,
             dashPressed: queuedRef.current.dashPressed,
-            burstPressed: queuedRef.current.burstPressed
+            burstPressed: queuedRef.current.burstPressed,
+            p2MoveX: p2mx,
+            p2MoveY: p2my,
+            p2AttackPressed: queuedRef.current.p2AttackPressed,
+            p2DashPressed: queuedRef.current.p2DashPressed
           };
           queuedRef.current.jumpPressed = false;
           if (queuedRef.current.jumpHoldFrames > 0) queuedRef.current.jumpHoldFrames--;
           queuedRef.current.attackPressed = false;
           queuedRef.current.dashPressed = false;
           queuedRef.current.burstPressed = false;
+          queuedRef.current.p2AttackPressed = false;
+          queuedRef.current.p2DashPressed = false;
 
           allEvents.push(
             ...GameSimulation.stepGameWorld(activeWorldRef.current, input, fixedDt, cfg, cur.aiMode)
@@ -369,7 +573,7 @@ export const GameShellScreen: React.FC = () => {
         }
 
         const wRef = activeWorldRef.current;
-        const hudSig = `${wRef.level}|${wRef.player.hp}|${Math.floor(wRef.player.energy)}|${wRef.shardsTotal}|${wRef.coinsTotal}|${wRef.score}|${wRef.gateUnlocked}|${wRef.vnStep}|${currentFps}`;
+        const hudSig = `${wRef.level}|${wRef.player.hp}|${wRef.p2Player?.hp ?? 0}|${wRef.pongBall?.p1Score ?? 0}:${wRef.pongBall?.p2Score ?? 0}|${Math.floor(wRef.player.energy)}|${wRef.shardsTotal}|${wRef.coinsTotal}|${wRef.score}|${wRef.gateUnlocked}|${wRef.vnStep}|${currentFps}`;
         const discreteChange = allEvents.length > 0 || wRef.status !== 'playing';
         if (discreteChange || (hudSig !== lastHudSig && nowMs - lastHudSyncMs >= 160)) {
           lastHudSyncMs = nowMs;
@@ -382,6 +586,22 @@ export const GameShellScreen: React.FC = () => {
           drawCanvas();
         }
       } else {
+        // Also allow Gamepad Y/Start when paused or on title screen
+        if (typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function') {
+          const pads = navigator.getGamepads();
+          const gp = pads ? Array.from(pads).find((p) => p && p.connected) : null;
+          if (gp) {
+            const startDown = Boolean(gp.buttons[9]?.pressed);
+            const yDown = Boolean(gp.buttons[3]?.pressed);
+            const prev = prevPadButtonsRef.current;
+            if ((startDown && !prev.start) || (yDown && !prev.pause && cur.shellState === 'PAUSED')) {
+              if (cur.shellState === 'TITLE') startOrRestartLevel(cur.activeLevel, null, 'off');
+              else if (cur.shellState === 'PAUSED') resumeGame();
+            }
+            prev.start = startDown;
+            prev.pause = yDown;
+          }
+        }
         probeRef.current.markPaused();
         const canvas = canvasRef.current;
         const cw = canvas?.clientWidth ?? 0;
@@ -398,7 +618,7 @@ export const GameShellScreen: React.FC = () => {
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [activeWorldRef, syncWorldEventsAndHud, showProfiler]);
+  }, [activeWorldRef, syncWorldEventsAndHud, showProfiler, markV4Checkpoint, pauseGame, resumeGame, startOrRestartLevel, triggerPotion]);
 
   const capturePhotoFrame = () => {
     const canvas = canvasRef.current;
@@ -409,6 +629,72 @@ export const GameShellScreen: React.FC = () => {
       SoundEngine.playSfx('ui_chime');
     } catch {
       showBanner('Photo capture unavailable in this browser.');
+    }
+  };
+
+  const toggleClipCapture = () => {
+    if (recordingClip && recorderRef.current) {
+      if (recordStopTimerRef.current !== null) {
+        window.clearTimeout(recordStopTimerRef.current);
+        recordStopTimerRef.current = null;
+      }
+      recorderRef.current.stop();
+      setRecordingClip(false);
+      return;
+    }
+    const canvas = canvasRef.current;
+    if (!canvas || typeof MediaRecorder === 'undefined' || !('captureStream' in canvas)) {
+      showBanner('Rekam video WebM tidak didukung di browser ini — gunakan Photo PNG.');
+      return;
+    }
+    try {
+      const stream = canvas.captureStream(30);
+      const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+        ? 'video/webm;codecs=vp9'
+        : MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
+          ? 'video/webm;codecs=vp8'
+          : 'video/webm';
+      const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 800_000 });
+      const chunks: BlobPart[] = [];
+      recordStartMsRef.current = Date.now();
+      rec.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+      };
+      rec.onstop = () => {
+        if (recordStopTimerRef.current !== null) {
+          window.clearTimeout(recordStopTimerRef.current);
+          recordStopTimerRef.current = null;
+        }
+        if (chunks.length > 0) {
+          const blob = new Blob(chunks, { type: mime });
+          const sizeKb = Number((blob.size / 1024).toFixed(1));
+          const durationSec = Math.min(10, Math.max(1, Math.round((Date.now() - recordStartMsRef.current) / 1000)));
+          const url = URL.createObjectURL(blob);
+          setRecordedClip({
+            url,
+            sizeKb,
+            mimeType: mime,
+            durationSec,
+            timestamp: new Date().toISOString()
+          });
+          setShowClipPreview(true);
+          showBanner(`Clip WebM selesai (${sizeKb} KB · ${durationSec} dtk)!`);
+        }
+        setRecordingClip(false);
+      };
+      recorderRef.current = rec;
+      rec.start(250);
+      setRecordingClip(true);
+      setShowClipPreview(false);
+      setRecordElapsedSec(1);
+      SoundEngine.playSfx('ui_toggle');
+      recordStopTimerRef.current = window.setTimeout(() => {
+        if (recorderRef.current && recorderRef.current.state === 'recording') {
+          recorderRef.current.stop();
+        }
+      }, 10_000);
+    } catch {
+      showBanner('Gagal memulai perekaman MediaRecorder canvas.');
     }
   };
 
@@ -423,10 +709,24 @@ export const GameShellScreen: React.FC = () => {
     showBanner('Saved Photo Mode PNG!');
   };
 
+  const downloadRecordedClip = () => {
+    const clip = state.recordedClip;
+    if (!clip) return;
+    const a = document.createElement('a');
+    a.href = clip.url;
+    a.download = `mungil_clip_lv${state.activeLevel}.webm`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    showBanner(`Unduh WebM (${clip.sizeKb} KB)!`);
+  };
+
   const hud = state.hud;
   const vn = hud.vnDialog;
   const cfg = state.touchConfig;
   const joyLeft = cfg.joystickSide !== 'right';
+  const canRecordVideo = runtimeCaps.mediaRecorderWebM;
+  const isLocal2p = Boolean(state.local2pMode && (state.activeGenreId === 'fighting' || state.activeGenreId === 'pong'));
 
   return (
     <div
@@ -438,10 +738,10 @@ export const GameShellScreen: React.FC = () => {
 
       {/* Top Compact Solid-Surface HUD (Zero backdrop-blur over live canvas) */}
       {(state.shellState === 'PLAYING' || state.shellState === 'PAUSED') && (
-        <div className="pointer-events-none absolute inset-x-0 top-0 z-10 p-2 sm:p-3">
-          <div className="mx-auto max-w-4xl space-y-1.5">
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-10 p-1.5 sm:p-3">
+          <div className="mx-auto max-w-4xl space-y-1">
             <div
-              className="pointer-events-auto flex flex-col gap-2 rounded-xl border px-3 py-2 shadow-lg sm:flex-row sm:items-center sm:justify-between"
+              className="pointer-events-auto flex flex-col gap-1.5 rounded-xl border px-2.5 py-1.5 shadow-lg sm:flex-row sm:items-center sm:justify-between sm:px-3 sm:py-2"
               style={{
                 backgroundColor: 'rgba(11, 18, 33, 0.92)',
                 borderColor: 'var(--me-border)'
@@ -449,24 +749,40 @@ export const GameShellScreen: React.FC = () => {
             >
               <div className="min-w-0 flex-1">
                 <div className="tabular-nums text-xs font-bold text-slate-100 sm:text-sm">
-                  Lv.{hud.level} {hud.levelName} · HP {hud.hp}/{hud.maxHp} · EN {hud.energy}
+                  Lv.{hud.level} {hud.levelName}
+                  {state.editorConfig.screen.showHpEnergy && ` · HP ${hud.hp}/${hud.maxHp} · EN ${hud.energy}`}
                 </div>
-                <div className="tabular-nums text-[11px] font-medium" style={{ color: 'var(--me-primary)' }}>
-                  Shards {hud.shards}/{hud.requiredShards} · Sw {hud.switchesActive}/{hud.requiredSwitches} · Coins{' '}
-                  {hud.coins} · Score {hud.score} · {hud.fps} FPS
+                {state.editorConfig.screen.hudLayout !== 'minimal' &&
+                  (state.editorConfig.screen.showScoreCoins || state.editorConfig.screen.showFpsMeter) && (
+                    <div className="tabular-nums text-[11px] font-medium" style={{ color: 'var(--me-primary)' }}>
+                      {state.editorConfig.screen.showScoreCoins
+                        ? `Shards ${hud.shards}/${hud.requiredShards} · Sw ${hud.switchesActive}/${hud.requiredSwitches} · Coins ${hud.coins} · Score ${hud.score}`
+                        : ''}
+                      {state.editorConfig.screen.showScoreCoins && state.editorConfig.screen.showFpsMeter ? ' · ' : ''}
+                      {state.editorConfig.screen.showFpsMeter ? `${hud.fps} FPS` : ''}
+                    </div>
+                  )}
+                <div className="truncate text-[10px] text-slate-300">
+                  Input: <strong className="text-sky-300">{activeInputKind}</strong> ·{' '}
+                  {gamepadInfo.connected ? gamepadInfo.name : 'Tekan tombol apa saja di gamepad'}
+                  {recordingClip ? ` · REC ${recordElapsedSec}/10 dtk` : ''}
                 </div>
-                <div
-                  className="hidden truncate text-xs sm:block"
-                  style={{ color: hud.gateUnlocked ? 'var(--me-secondary)' : '#cbd5e1' }}
-                >
-                  {hud.objective}
-                </div>
+                {state.editorConfig.screen.showObjective && state.editorConfig.screen.hudLayout !== 'minimal' && (
+                  <div
+                    className="hidden truncate text-xs sm:block"
+                    style={{ color: hud.gateUnlocked ? 'var(--me-secondary)' : '#cbd5e1' }}
+                  >
+                    {hud.objective}
+                  </div>
+                )}
               </div>
               <div className="flex shrink-0 items-center justify-end gap-1.5">
                 <button
                   type="button"
+                  tabIndex={-1}
                   aria-label="Toggle Frame Profiler"
-                  onClick={() => {
+                  onClick={(e) => {
+                    e.currentTarget.blur();
                     setShowProfiler((p) => !p);
                     setProfilerStats(probeRef.current.getReport());
                   }}
@@ -479,10 +795,34 @@ export const GameShellScreen: React.FC = () => {
                 >
                   <Activity className="h-4 w-4" />
                 </button>
+                {canRecordVideo && (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-label={recordingClip ? `Stop Recording (${recordElapsedSec}s)` : 'Record Gameplay Clip'}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      toggleClipCapture();
+                    }}
+                    className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center gap-1 rounded-xl border px-2"
+                    style={{
+                      backgroundColor: recordingClip ? '#f43f5e' : 'var(--me-surface-variant)',
+                      borderColor: 'var(--me-border)',
+                      color: recordingClip ? '#ffffff' : 'var(--me-text)'
+                    }}
+                  >
+                    <Film className="h-4 w-4 shrink-0" />
+                    {recordingClip && <span className="tabular-nums text-[10px] font-bold">{recordElapsedSec}/10</span>}
+                  </button>
+                )}
                 <button
                   type="button"
+                  tabIndex={-1}
                   aria-label="Photo Mode"
-                  onClick={capturePhotoFrame}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    capturePhotoFrame();
+                  }}
                   className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-xl border"
                   style={{
                     backgroundColor: 'var(--me-surface-variant)',
@@ -494,8 +834,12 @@ export const GameShellScreen: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  tabIndex={-1}
                   aria-label="Open Studio"
-                  onClick={() => openStudioTab('play')}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    openStudioTab('play');
+                  }}
                   className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-xl border"
                   style={{
                     backgroundColor: 'var(--me-surface-variant)',
@@ -507,8 +851,12 @@ export const GameShellScreen: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  tabIndex={-1}
                   aria-label="Pause Game"
-                  onClick={pauseGame}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    pauseGame();
+                  }}
                   className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-xl border"
                   style={{
                     backgroundColor: 'var(--me-surface-variant)',
@@ -576,6 +924,46 @@ export const GameShellScreen: React.FC = () => {
         </div>
       )}
 
+      {/* Video Clip Preview + Download WebM Modal */}
+      {showClipPreview && state.recordedClip && !photoPreviewUrl && (
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center p-4"
+          style={{ backgroundColor: 'rgba(5, 8, 16, 0.85)' }}
+        >
+          <div
+            className="w-full max-w-md space-y-3 rounded-2xl border p-4 shadow-2xl"
+            style={{ backgroundColor: 'var(--me-surface)', borderColor: 'var(--me-primary)' }}
+          >
+            <div className="flex items-center justify-between">
+              <div className="text-sm font-bold">
+                Clip WebM ({state.recordedClip.sizeKb} KB · {state.recordedClip.durationSec} dtk)
+              </div>
+              <button
+                type="button"
+                aria-label="Tutup Preview Clip"
+                onClick={() => setShowClipPreview(false)}
+                className="inline-flex min-h-10 min-w-10 cursor-pointer items-center justify-center rounded-lg border"
+                style={{ borderColor: 'var(--me-border)' }}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <video
+              controls
+              src={state.recordedClip.url}
+              className="max-h-56 w-full rounded-xl border bg-black"
+              style={{ borderColor: 'var(--me-border)' }}
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <ActionButton onClick={downloadRecordedClip}>Unduh WebM ({state.recordedClip.sizeKb} KB)</ActionButton>
+              <ActionButton variant="outline" onClick={() => setShowClipPreview(false)}>
+                Lanjut Main
+              </ActionButton>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Photo Mode Preview Overlay */}
       {photoPreviewUrl && (
         <div
@@ -623,101 +1011,211 @@ export const GameShellScreen: React.FC = () => {
         </div>
       )}
 
-      {/* Customizable Touch Controls */}
+      {/* Customizable Touch Controls (1P Standard or Local 2P Split Controls) */}
       {state.shellState === 'PLAYING' && (
         <>
           <div
             className="absolute bottom-0 z-10"
             style={{
-              [joyLeft ? 'left' : 'right']: `${cfg.joystickOffsetX}px`,
+              [joyLeft || isLocal2p ? 'left' : 'right']: `${isLocal2p ? Math.min(14, cfg.joystickOffsetX) : cfg.joystickOffsetX}px`,
               bottom: `${cfg.joystickOffsetY}px`
             }}
           >
-            <VirtualJoystick
-              diameterPx={cfg.joystickDiameter}
-              deadzone={cfg.deadzone}
-              opacity={cfg.opacity}
-              onMove={(dx, dy) => {
-                touchMoveRef.current.x = dx;
-                touchMoveRef.current.y = dy;
-              }}
-            />
+            <div className="flex items-end gap-1.5">
+              <VirtualJoystick
+                diameterPx={isLocal2p ? Math.min(84, cfg.joystickDiameter) : cfg.joystickDiameter}
+                deadzone={cfg.deadzone}
+                opacity={cfg.opacity}
+                onMove={(dx, dy) => {
+                  setActiveInputKind('Sentuh');
+                  touchMoveRef.current.x = dx;
+                  touchMoveRef.current.y = dy;
+                }}
+              />
+              {isLocal2p && state.activeGenreId === 'fighting' && (
+                <ActionTouchButton
+                  label="P1 ATK"
+                  color="#38bdf8"
+                  sizePx={Math.max(48, Math.min(54, cfg.buttonSize))}
+                  showLabel={true}
+                  onTrigger={() => {
+                    setActiveInputKind('Sentuh');
+                    vibe(12);
+                    queuedRef.current.attackPressed = true;
+                  }}
+                />
+              )}
+            </div>
           </div>
 
-          <div
-            className="absolute bottom-0 z-10 flex flex-col items-end gap-2"
-            style={{
-              [joyLeft ? 'right' : 'left']: '16px',
-              bottom: `${cfg.joystickOffsetY}px`,
-              opacity: cfg.opacity
-            }}
-          >
-            <div className="flex items-center gap-2">
-              <ActionTouchButton
-                label={`POT(${hud.potions})`}
-                color="#10b981"
-                sizePx={cfg.buttonSize}
-                showLabel={cfg.showLabels}
-                onTrigger={() => {
-                  vibe(12);
-                  triggerPotion();
-                }}
-              />
-              <ActionTouchButton
-                label="BURST"
-                color="#a855f7"
-                sizePx={cfg.buttonSize}
-                showLabel={cfg.showLabels}
-                onTrigger={() => {
-                  vibe(24);
-                  queuedRef.current.burstPressed = true;
-                }}
-              />
+          {isLocal2p ? (
+            <div
+              className="absolute right-3 bottom-0 z-10 flex flex-col items-end gap-1.5"
+              style={{ bottom: `${cfg.joystickOffsetY}px`, opacity: cfg.opacity }}
+            >
+              <div className={state.activeGenreId === 'fighting' ? 'grid grid-cols-2 gap-1.5' : 'flex items-center gap-2'}>
+                {state.activeGenreId === 'fighting' && (
+                  <>
+                    <ActionTouchButton
+                      label="P2 L"
+                      color="#94a3b8"
+                      sizePx={48}
+                      showLabel={true}
+                      onTrigger={() => {
+                        setActiveInputKind('Sentuh');
+                        p2TouchMoveRef.current.x = -1;
+                        window.setTimeout(() => { p2TouchMoveRef.current.x = 0; }, 180);
+                      }}
+                    />
+                    <ActionTouchButton
+                      label="P2 R"
+                      color="#94a3b8"
+                      sizePx={48}
+                      showLabel={true}
+                      onTrigger={() => {
+                        setActiveInputKind('Sentuh');
+                        p2TouchMoveRef.current.x = 1;
+                        window.setTimeout(() => { p2TouchMoveRef.current.x = 0; }, 180);
+                      }}
+                    />
+                  </>
+                )}
+                <ActionTouchButton
+                  label="P2 UP"
+                  color="#34d399"
+                  sizePx={48}
+                  showLabel={true}
+                  onTrigger={() => {
+                    setActiveInputKind('Sentuh');
+                    p2TouchMoveRef.current.y = -1;
+                    window.setTimeout(() => { p2TouchMoveRef.current.y = 0; }, 180);
+                  }}
+                />
+                <ActionTouchButton
+                  label="P2 DN"
+                  color="#34d399"
+                  sizePx={48}
+                  showLabel={true}
+                  onTrigger={() => {
+                    setActiveInputKind('Sentuh');
+                    p2TouchMoveRef.current.y = 1;
+                    window.setTimeout(() => { p2TouchMoveRef.current.y = 0; }, 180);
+                  }}
+                />
+              </div>
+              {state.activeGenreId === 'fighting' && (
+                <div className="flex items-center gap-1.5">
+                  <ActionTouchButton
+                    label="P2 DASH"
+                    color="#a855f7"
+                    sizePx={Math.max(48, Math.min(54, cfg.buttonSize))}
+                    showLabel={true}
+                    onTrigger={() => {
+                      setActiveInputKind('Sentuh');
+                      vibe(12);
+                      queuedRef.current.p2DashPressed = true;
+                    }}
+                  />
+                  <ActionTouchButton
+                    label="P2 ATK"
+                    color="#f43f5e"
+                    sizePx={Math.max(48, Math.min(54, cfg.buttonSize))}
+                    showLabel={true}
+                    onTrigger={() => {
+                      setActiveInputKind('Sentuh');
+                      vibe(12);
+                      queuedRef.current.p2AttackPressed = true;
+                    }}
+                  />
+                </div>
+              )}
             </div>
-            <div className="flex items-center gap-2">
-              <ActionTouchButton
-                label="DASH"
-                color="#38bdf8"
-                sizePx={cfg.buttonSize}
-                showLabel={cfg.showLabels}
-                onTrigger={() => {
-                  vibe(12);
-                  queuedRef.current.dashPressed = true;
-                }}
-              />
-              <ActionTouchButton
-                label="ATK"
-                color="#f43f5e"
-                sizePx={cfg.buttonSize}
-                showLabel={cfg.showLabels}
-                onTrigger={() => {
-                  vibe(12);
-                  queuedRef.current.attackPressed = true;
-                }}
-              />
-              <ActionTouchButton
-                label="JUMP"
-                color="#fbbf24"
-                sizePx={cfg.buttonSize}
-                showLabel={cfg.showLabels}
-                onTrigger={() => {
-                  vibe(12);
-                  queuedRef.current.jumpPressed = true;
-                  queuedRef.current.jumpHoldFrames = 8;
-                }}
-              />
+          ) : (
+            <div
+              className="absolute bottom-0 z-10 flex flex-col items-end gap-2"
+              style={{
+                [joyLeft ? 'right' : 'left']: '16px',
+                bottom: `${cfg.joystickOffsetY}px`,
+                opacity: cfg.opacity
+              }}
+            >
+              <div className="flex items-center gap-2">
+                <ActionTouchButton
+                  label={`POT(${hud.potions})`}
+                  color="#10b981"
+                  sizePx={cfg.buttonSize}
+                  showLabel={cfg.showLabels}
+                  onTrigger={() => {
+                    setActiveInputKind('Sentuh');
+                    vibe(12);
+                    triggerPotion();
+                  }}
+                />
+                <ActionTouchButton
+                  label="BURST"
+                  color="#a855f7"
+                  sizePx={cfg.buttonSize}
+                  showLabel={cfg.showLabels}
+                  onTrigger={() => {
+                    setActiveInputKind('Sentuh');
+                    vibe(24);
+                    queuedRef.current.burstPressed = true;
+                  }}
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <ActionTouchButton
+                  label="DASH"
+                  color="#38bdf8"
+                  sizePx={cfg.buttonSize}
+                  showLabel={cfg.showLabels}
+                  onTrigger={() => {
+                    setActiveInputKind('Sentuh');
+                    vibe(12);
+                    queuedRef.current.dashPressed = true;
+                  }}
+                />
+                <ActionTouchButton
+                  label="ATK"
+                  color="#f43f5e"
+                  sizePx={cfg.buttonSize}
+                  showLabel={cfg.showLabels}
+                  onTrigger={() => {
+                    setActiveInputKind('Sentuh');
+                    vibe(12);
+                    queuedRef.current.attackPressed = true;
+                  }}
+                />
+                <ActionTouchButton
+                  label="JUMP"
+                  color="#fbbf24"
+                  sizePx={cfg.buttonSize}
+                  showLabel={cfg.showLabels}
+                  onTrigger={() => {
+                    setActiveInputKind('Sentuh');
+                    vibe(12);
+                    queuedRef.current.jumpPressed = true;
+                    queuedRef.current.jumpHoldFrames = 8;
+                  }}
+                />
+              </div>
             </div>
-          </div>
+          )}
 
           <div className="pointer-events-none absolute bottom-1.5 left-1/2 hidden -translate-x-1/2 rounded-lg bg-slate-950/90 px-3 py-0.5 text-[10px] text-slate-300 md:block">
-            Keys: WASD/Arrows Move · Space/W Jump · J/Z Atk · K/X Dash · L/C Burst · H Potion · Esc Pause
+            {isLocal2p
+              ? '2P Lokal: P1 WASD + F/G/Space · P2 Panah + Enter/Period (Atk) + Slash (Dash) · Esc Pause'
+              : 'Keys: WASD/Arrows Move · Space/W Jump · J/Z Atk · K/X Dash · L/C Burst · H Potion · Esc Pause'}
           </div>
         </>
       )}
 
       {/* Title / Pause / Victory / GameOver Modals */}
       {state.shellState === 'TITLE' && (
-        <OverlayModal title={state.gameName} subtitle={`Select Mode & Start Chapter ${state.activeLevel}`}>
+        <OverlayModal
+          title={state.gameName}
+          subtitle={`${state.editorConfig.screen.titleSubtitle || 'Penjaga Cahaya'} · Chapter ${state.activeLevel}`}
+        >
           <ActionButton
             data-start="true"
             fullWidth

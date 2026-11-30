@@ -1,7 +1,9 @@
+import type { UnifiedEditorConfig } from './editorSuite';
 import {
   createSimPlayer,
   LEVEL_DEFINITIONS,
   LevelDefinition,
+  LevelPlatform,
   SimBeatNote,
   SimConfig,
   SimEnemy,
@@ -54,6 +56,7 @@ export class GameWorld {
   readonly coins: SimPickup[];
   readonly switches: SimSwitch[];
   readonly projectiles: SimProjectile[] = [];
+  readonly customPlatforms: LevelPlatform[] = [];
   readonly obstacles: SimRect[];
   readonly beatNotes: SimBeatNote[];
   readonly turrets: SimTurret[] = [];
@@ -61,6 +64,17 @@ export class GameWorld {
   readonly spatial = new SpatialHashGrid(32);
   readonly attackTokens = new AttackTokenPool(2);
   readonly companion: AiCompanionState;
+  p2Player: SimPlayer | null = null;
+  pongBall: {
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    p1Score: number;
+    p2Score: number;
+    lastHitBy: 1 | 2;
+  } | null = null;
+  local2pActive = false;
 
   lane = 1;
   trackDist = 0;
@@ -89,7 +103,8 @@ export class GameWorld {
     def: LevelDefinition,
     genreId: string,
     simKind: GenreSimulationKind,
-    customCharacter: GeneratedCharacterSpec | null = null
+    customCharacter: GeneratedCharacterSpec | null = null,
+    editorConfig?: UnifiedEditorConfig
   ) {
     this.level = level;
     this.def = def;
@@ -104,6 +119,21 @@ export class GameWorld {
       simKind === 'SHOOTER' ? 16 : 36,
       100 + bonusHp
     );
+    if (editorConfig?.map.customSolidEnabled) {
+      const colW = Math.round(def.worldWidth / 12);
+      for (let r = 1; r <= 6; r++) {
+        for (let c = 0; c < 12; c++) {
+          if (editorConfig.map.cells[r * 12 + c] === 2) {
+            this.customPlatforms.push({
+              x: c * colW + 4,
+              y: Math.min(def.groundY - 26, 92 + r * 36),
+              w: Math.max(48, colW - 8),
+              h: 14
+            });
+          }
+        }
+      }
+    }
     this.enemies = def.enemies.map((e, idx) => ({
       id: idx,
       archetype: e.archetype,
@@ -154,7 +184,27 @@ export class GameWorld {
       thinkTimer: 0,
       lastActionText: 'Standby'
     };
-    this.doubleJumpsLeft = genreId === 'metroidvania' ? 1 : 0;
+    this.doubleJumpsLeft = genreId === 'metroidvania' || editorConfig?.moves.doubleJumpEnabled ? 1 : 0;
+    if (simKind === 'PONG') {
+      this.p2Player = createSimPlayer(def.worldWidth - 64, 150, 14, 72, 100);
+      this.player.x = 50;
+      this.player.y = 150;
+      this.player.w = 14;
+      this.player.h = 72;
+      this.pongBall = {
+        x: Math.min(480, def.worldWidth * 0.5),
+        y: 185,
+        vx: 220,
+        vy: 145,
+        p1Score: 0,
+        p2Score: 0,
+        lastHitBy: 1
+      };
+      this.local2pActive = true;
+    } else if (genreId === 'fighting') {
+      this.p2Player = createSimPlayer(360, def.playerSpawnY, 26, 36, 100);
+      this.p2Player.facing = -1;
+    }
   }
 }
 
@@ -189,13 +239,18 @@ function damageEnemy(
 ): void {
   e.hp = Math.max(0, e.hp - dmg);
   e.hurtFlash = 0.16;
-  world.hitstopTimer = 0.035;
-  world.shakeTimer = Math.max(world.shakeTimer, 0.12);
+  const hitstopMs = cfg.editorConfig?.moves.states.attack.hitstopMs ?? 35;
+  world.hitstopTimer = Math.min(0.18, Math.max(0.01, hitstopMs / 1000));
+  world.shakeTimer = Math.max(world.shakeTimer, 0.12 * (cfg.editorConfig?.camera.shakeScale ?? 1));
+  if (cfg.editorConfig?.features.comboMultiplier !== false) {
+    world.comboCount++;
+  }
   events.push({ type: 'hit', panX: e.x - world.cameraX });
   if (e.hp <= 0 && !e.dead) {
     e.dead = true;
     world.kills++;
-    world.score += e.archetype === 'boss_kala' ? 400 : 100;
+    const comboBonus = cfg.editorConfig?.features.comboMultiplier ? Math.min(200, world.comboCount * 10) : 0;
+    world.score += (e.archetype === 'boss_kala' ? 400 : 100) + comboBonus;
     applyEventRule(world, 'enemy_defeated', cfg);
   }
 }
@@ -216,12 +271,13 @@ export const GameSimulation = {
   createLevelWorld(
     level: number,
     customChar: GeneratedCharacterSpec | null = null,
-    genreId = 'platformer'
+    genreId = 'platformer',
+    editorConfig?: UnifiedEditorConfig
   ): GameWorld {
     const lvl = Math.min(3, Math.max(1, level));
     const def = LEVEL_DEFINITIONS[lvl] ?? LEVEL_DEFINITIONS[1];
     const simKind = simKindForGenre(genreId);
-    return new GameWorld(lvl, def, genreId, simKind, customChar);
+    return new GameWorld(lvl, def, genreId, simKind, customChar, editorConfig);
   },
 
   usePotion(world: GameWorld): boolean {
@@ -250,7 +306,7 @@ export const GameSimulation = {
     return true;
   },
 
-  stepAi15Hz(world: GameWorld, mode: AiPlayMode, dt: number): SimInput | null {
+  stepAi15Hz(world: GameWorld, mode: AiPlayMode, dt: number, aiTickHz = 15, autoHeal = true): SimInput | null {
     if (mode === 'off') {
       world.companion.active = false;
       return null;
@@ -258,7 +314,7 @@ export const GameSimulation = {
     world.companion.active = true;
     world.companion.healCooldown = Math.max(0, world.companion.healCooldown - dt);
     world.companion.thinkTimer += dt;
-    if (world.companion.thinkTimer < 1 / 15) return null;
+    if (world.companion.thinkTimer < 1 / Math.max(15, aiTickHz)) return null;
     world.companion.thinkTimer = 0;
 
     const tx = world.player.x - world.player.facing * 26;
@@ -267,7 +323,7 @@ export const GameSimulation = {
     world.companion.y += (ty - world.companion.y) * 0.35;
 
     if (mode === 'coop') {
-      if (world.player.hp <= 40 && world.companion.healCooldown <= 0) {
+      if (autoHeal && world.player.hp <= 40 && world.companion.healCooldown <= 0) {
         world.player.hp = Math.min(world.player.maxHp, world.player.hp + 15);
         world.companion.healCooldown = 6;
         world.companion.lastActionText = 'Luma Auto-Heal (+15 HP)';
@@ -332,7 +388,14 @@ export const GameSimulation = {
       return events;
     }
 
-    const aiOverride = this.stepAi15Hz(world, aiMode, dt);
+    const ed = cfg.editorConfig;
+    const aiOverride = this.stepAi15Hz(
+      world,
+      aiMode,
+      dt,
+      ed?.mechanics.aiTickHz ?? 15,
+      ed?.features.companionAutoHeal ?? true
+    );
     const input = aiOverride ?? rawInput;
 
     world.time += dt;
@@ -349,7 +412,100 @@ export const GameSimulation = {
     p.hurtFlash = Math.max(0, p.hurtFlash - dt);
     p.energy = Math.min(p.maxEnergy, p.energy + 12 * dt);
 
-    const speedBase = 215 * cfg.speedMul * (world.customCharacter?.speedMul ?? 1);
+    const speedBase = 215 * cfg.speedMul * (ed?.physics.moveSpeedScale ?? 1) * (world.customCharacter?.speedMul ?? 1);
+
+    if (world.simKind === 'PONG' && world.pongBall && world.p2Player) {
+      const courtW = Math.min(540, world.def.worldWidth);
+      const topY = 58;
+      const botY = world.def.groundY - 8;
+      const ball = world.pongBall;
+      const p2 = world.p2Player;
+      if (p2.x > courtW - 24) p2.x = courtW - 44;
+
+      p.y = Math.min(botY - p.h, Math.max(topY, p.y + input.moveY * 260 * cfg.speedMul * dt));
+      const p2Dir =
+        typeof input.p2MoveY === 'number' && (world.local2pActive || Math.abs(input.p2MoveY) > 0.05)
+          ? input.p2MoveY
+          : ball.y > p2.y + p2.h * 0.5 + 8
+            ? 0.85
+            : ball.y < p2.y + p2.h * 0.5 - 8
+              ? -0.85
+              : 0;
+      p2.y = Math.min(botY - p2.h, Math.max(topY, p2.y + p2Dir * 250 * cfg.speedMul * dt));
+
+      ball.x += ball.vx * dt;
+      ball.y += ball.vy * dt;
+      if (ball.y <= topY + 6) {
+        ball.y = topY + 6;
+        ball.vy = Math.abs(ball.vy);
+        events.push({ type: 'jump', panX: 0 });
+      } else if (ball.y >= botY - 6) {
+        ball.y = botY - 6;
+        ball.vy = -Math.abs(ball.vy);
+        events.push({ type: 'jump', panX: 0 });
+      }
+
+      // P1 paddle bounce
+      if (
+        ball.vx < 0 &&
+        ball.x - 7 <= p.x + p.w &&
+        ball.x + 7 >= p.x &&
+        ball.y >= p.y - 6 &&
+        ball.y <= p.y + p.h + 6
+      ) {
+        const rel = (ball.y - (p.y + p.h * 0.5)) / (p.h * 0.5);
+        ball.vx = Math.min(390, Math.abs(ball.vx) * 1.05);
+        ball.vy = rel * 240;
+        ball.x = p.x + p.w + 8;
+        ball.lastHitBy = 1;
+        events.push({ type: 'hit', panX: -80 });
+      }
+
+      // P2 paddle bounce
+      if (
+        ball.vx > 0 &&
+        ball.x + 7 >= p2.x &&
+        ball.x - 7 <= p2.x + p2.w &&
+        ball.y >= p2.y - 6 &&
+        ball.y <= p2.y + p2.h + 6
+      ) {
+        const rel = (ball.y - (p2.y + p2.h * 0.5)) / (p2.h * 0.5);
+        ball.vx = -Math.min(390, Math.abs(ball.vx) * 1.05);
+        ball.vy = rel * 240;
+        ball.x = p2.x - 8;
+        ball.lastHitBy = 2;
+        events.push({ type: 'hit', panX: 80 });
+      }
+
+      if (ball.x < 16) {
+        ball.p2Score++;
+        ball.x = courtW * 0.5;
+        ball.y = (topY + botY) * 0.5;
+        ball.vx = 220;
+        ball.vy = 135;
+        events.push({ type: 'coin', panX: 0 });
+      } else if (ball.x > courtW - 16) {
+        ball.p1Score++;
+        world.score += 100;
+        ball.x = courtW * 0.5;
+        ball.y = (topY + botY) * 0.5;
+        ball.vx = -220;
+        ball.vy = -135;
+        events.push({ type: 'shard', panX: 0 });
+      }
+
+      if (ball.p1Score >= 7) {
+        world.status = 'victory';
+        world.score += 300;
+        events.push({ type: 'victory', panX: 0 });
+      } else if (ball.p2Score >= 7) {
+        world.status = 'gameover';
+        events.push({ type: 'gameover', panX: 0 });
+      }
+      world.cameraX = 0;
+      world.particles.step(dt);
+      return events;
+    }
 
     if (world.simKind === 'RUNNER') {
       if (world.laneSwitchCd <= 0 && Math.abs(input.moveY) > 0.45) {
@@ -418,33 +574,34 @@ export const GameSimulation = {
       if (p.dashTimer > 0) {
         p.vx = p.facing * 420;
       } else {
-        const accel = cfg.physicsMode === 'Realistic' ? 0.18 : 0.35;
+        const accel = ed ? ed.physics.airDrag : cfg.physicsMode === 'Realistic' ? 0.18 : 0.35;
         p.vx += (input.moveX * speedBase - p.vx) * accel;
       }
+      const effGravMul = cfg.gravityMul * (ed?.physics.gravityScale ?? 1);
       const grav =
         cfg.physicsMode === 'Zero-G'
-          ? 180 * cfg.gravityMul
+          ? 180 * effGravMul
           : cfg.physicsMode === 'Realistic'
-            ? 980 * cfg.gravityMul
-            : 860 * cfg.gravityMul;
+            ? 980 * effGravMul
+            : 860 * effGravMul;
       p.vy += grav * dt;
 
       if (p.grounded) {
-        p.coyoteTimer = 0.11;
-        if (world.genreId === 'metroidvania') world.doubleJumpsLeft = 1;
+        p.coyoteTimer = ed ? ed.physics.coyoteMs / 1000 : 0.11;
+        if (world.genreId === 'metroidvania' || ed?.moves.doubleJumpEnabled) world.doubleJumpsLeft = 1;
       } else {
         p.coyoteTimer = Math.max(0, p.coyoteTimer - dt);
       }
 
       if (input.jumpPressed) {
-        p.jumpBufferTimer = 0.12;
+        p.jumpBufferTimer = ed ? ed.physics.jumpBufferMs / 1000 : 0.12;
       } else {
         p.jumpBufferTimer = Math.max(0, p.jumpBufferTimer - dt);
       }
 
       if (p.jumpBufferTimer > 0 && (p.coyoteTimer > 0 || world.doubleJumpsLeft > 0)) {
         if (p.coyoteTimer <= 0) world.doubleJumpsLeft = Math.max(0, world.doubleJumpsLeft - 1);
-        p.vy = -375;
+        p.vy = ed ? -ed.physics.jumpImpulse : -375;
         p.grounded = false;
         p.coyoteTimer = 0;
         p.jumpBufferTimer = 0;
@@ -465,12 +622,18 @@ export const GameSimulation = {
       p.y = vy;
 
       p.grounded = false;
+      const restitution = ed?.physics.restitution ?? 0;
       if (p.y + p.h >= world.def.groundY) {
         p.y = world.def.groundY - p.h;
-        p.vy = 0;
-        p.grounded = true;
+        if (restitution > 0.08 && p.vy > 110) {
+          p.vy = -p.vy * restitution;
+        } else {
+          p.vy = 0;
+          p.grounded = true;
+        }
       }
-      for (const plat of world.def.platforms) {
+      const allPlats = world.customPlatforms.length > 0 ? [...world.def.platforms, ...world.customPlatforms] : world.def.platforms;
+      for (const plat of allPlats) {
         const prevBottom = prevY + p.h;
         const curBottom = p.y + p.h;
         if (
@@ -494,17 +657,21 @@ export const GameSimulation = {
     }
 
     // Actions: Dash & Attack & Burst
-    if (input.dashPressed && p.dashCooldown <= 0) {
-      p.dashTimer = 0.18;
-      p.dashCooldown = 0.65;
-      p.parryTimer = 0.24;
-      p.invulnTimer = 0.22;
+    const dashSpec = ed?.moves.states.dash;
+    const atkSpec = ed?.moves.states.attack;
+    const burstSpec = ed?.moves.states.burst;
+
+    if (input.dashPressed && p.dashCooldown <= 0 && (p.grounded || ed?.moves.airDashEnabled !== false)) {
+      p.dashTimer = dashSpec ? Math.max(0.12, dashSpec.activeFrames / 60) : 0.18;
+      p.dashCooldown = dashSpec ? Math.max(0.25, (dashSpec.activeFrames + dashSpec.recoveryFrames) / 30) : 0.65;
+      p.parryTimer = ed?.features.dashParry === false ? 0 : 0.24;
+      p.invulnTimer = dashSpec ? dashSpec.iFramesMs / 1000 : 0.22;
       events.push({ type: 'dash', panX: p.x - world.cameraX });
     }
 
     if (input.attackPressed && p.attackCooldown <= 0) {
-      p.attackTimer = 0.22;
-      p.attackCooldown = 0.34;
+      p.attackTimer = atkSpec ? Math.max(0.14, (atkSpec.startupFrames + atkSpec.activeFrames) / 60) : 0.22;
+      p.attackCooldown = atkSpec ? Math.max(0.18, (atkSpec.startupFrames + atkSpec.activeFrames + atkSpec.recoveryFrames) / 60) : 0.34;
       events.push({ type: 'attack', panX: p.x - world.cameraX });
       if (world.simKind === 'SHOOTER') {
         for (const ang of [-0.22, 0, 0.22]) {
@@ -515,7 +682,7 @@ export const GameSimulation = {
             vx: Math.cos(ang) * 380 * p.facing,
             vy: Math.sin(ang) * 240,
             fromPlayer: true,
-            damage: 18,
+            damage: Math.max(10, atkSpec?.damage ?? 18),
             life: 1.4,
             r: 5
           });
@@ -523,9 +690,11 @@ export const GameSimulation = {
       }
     }
 
-    if (input.burstPressed && p.energy >= 45) {
-      p.energy -= 45;
-      world.shakeTimer = 0.28;
+    const burstCost = burstSpec?.energyCost ?? 45;
+    const burstDmg = burstSpec?.damage ?? 36;
+    if (input.burstPressed && p.energy >= burstCost) {
+      p.energy -= burstCost;
+      world.shakeTimer = 0.28 * (ed?.camera.shakeScale ?? 1);
       events.push({ type: 'burst', panX: p.x - world.cameraX });
       for (let i = 0; i < 10; i++) {
         const a = (i / 10) * Math.PI * 2;
@@ -541,7 +710,7 @@ export const GameSimulation = {
       }
       for (const e of world.enemies) {
         if (!e.dead && Math.hypot(e.x - p.x, e.y - p.y) < 120) {
-          damageEnemy(world, e, 36, events, cfg);
+          damageEnemy(world, e, burstDmg, events, cfg);
         }
       }
     }
@@ -551,16 +720,67 @@ export const GameSimulation = {
     }
 
     // Melee hit check
-    if (p.attackTimer > 0.12) {
+    if (p.attackTimer > 0.1) {
       const atkX = p.facing > 0 ? p.x + p.w * 0.5 : p.x - 42;
       const atkY = p.y - 6;
+      const meleeDmg = atkSpec?.damage ?? 22;
       for (const e of world.enemies) {
         if (
           !e.dead &&
           e.hurtFlash <= 0 &&
           rectsOverlap(atkX, atkY, 46, p.h + 12, e.x - e.w * 0.5, e.y - e.h * 0.5, e.w, e.h)
         ) {
-          damageEnemy(world, e, 22, events, cfg);
+          damageEnemy(world, e, meleeDmg, events, cfg);
+        }
+      }
+      if (world.local2pActive && world.p2Player && world.p2Player.hurtFlash <= 0) {
+        const p2 = world.p2Player;
+        if (rectsOverlap(atkX, atkY, 46, p.h + 12, p2.x, p2.y, p2.w, p2.h)) {
+          p2.hp = Math.max(0, p2.hp - meleeDmg);
+          p2.hurtFlash = 0.25;
+          world.score += 50;
+          events.push({ type: 'hit', panX: p2.x - world.cameraX });
+          if (p2.hp <= 0) {
+            world.status = 'victory';
+            world.score += 400;
+            events.push({ type: 'victory', panX: 0 });
+          }
+        }
+      }
+    }
+
+    // Local 2P Fighter step when in Fighting 2P mode
+    if (world.local2pActive && world.p2Player && world.genreId === 'fighting') {
+      const p2 = world.p2Player;
+      p2.attackTimer = Math.max(0, p2.attackTimer - dt);
+      p2.attackCooldown = Math.max(0, p2.attackCooldown - dt);
+      p2.dashTimer = Math.max(0, p2.dashTimer - dt);
+      p2.dashCooldown = Math.max(0, p2.dashCooldown - dt);
+      p2.hurtFlash = Math.max(0, p2.hurtFlash - dt);
+      const p2Mx = input.p2MoveX ?? 0;
+      const p2My = input.p2MoveY ?? 0;
+      if (Math.abs(p2Mx) > 0.1) p2.facing = p2Mx > 0 ? 1 : -1;
+      if (input.p2DashPressed && p2.dashCooldown <= 0) {
+        p2.dashTimer = 0.16;
+        p2.dashCooldown = 0.7;
+        events.push({ type: 'dash', panX: p2.x - world.cameraX });
+      }
+      const p2Spd = speedBase * (p2.dashTimer > 0 ? 2 : 1);
+      p2.vx = p2Mx * p2Spd;
+      p2.vy = p2My * p2Spd;
+      p2.x = Math.min(world.def.worldWidth - p2.w - 16, Math.max(16, p2.x + p2.vx * dt));
+      p2.y = Math.min(world.def.groundY - p2.h, Math.max(60, p2.y + p2.vy * dt));
+      if (input.p2AttackPressed && p2.attackCooldown <= 0) {
+        p2.attackTimer = 0.22;
+        p2.attackCooldown = 0.36;
+        events.push({ type: 'attack', panX: p2.x - world.cameraX });
+      }
+      p2.animState =
+        p2.hp <= 0 ? 'ko' : p2.hurtFlash > 0 ? 'hurt' : p2.dashTimer > 0 ? 'dash' : p2.attackTimer > 0 ? 'attack' : Math.abs(p2.vx) > 20 ? 'walk' : 'idle';
+      if (p2.attackTimer > 0.1 && p.invulnTimer <= 0 && !cfg.practiceMode) {
+        const atkX2 = p2.facing > 0 ? p2.x + p2.w * 0.5 : p2.x - 42;
+        if (rectsOverlap(atkX2, p2.y - 6, 46, p2.h + 12, p.x, p.y, p.w, p.h)) {
+          damagePlayer(world, atkSpec?.damage ?? 18, events);
         }
       }
     }
@@ -785,7 +1005,10 @@ export const GameSimulation = {
       QolbuCore.CHARACTER_FSM_TABLE.find((f) => f.state === p.animState)?.cloakTargetAngle ?? -0.1;
     QolbuCore.stepCloakSpring(p.cloakSpring, fsmTarget, p.vx, dt);
     world.particles.step(dt);
-    world.cameraX = Math.min(Math.max(0, world.def.worldWidth - 520), Math.max(0, p.x - 220));
+    const lookAhead = ed ? ed.camera.lookAheadPx * p.facing : 0;
+    const targetCamX = Math.min(Math.max(0, world.def.worldWidth - 520), Math.max(0, p.x - 220 + lookAhead));
+    const camBlend = ed ? Math.min(1, Math.max(0.15, ed.camera.followLag * 3.5)) : 1;
+    world.cameraX += (targetCamX - world.cameraX) * camBlend;
     return events;
   },
 

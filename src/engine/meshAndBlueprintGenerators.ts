@@ -1,4 +1,5 @@
 import { BytecodeVm } from './bytecodeVm';
+import { ENGINE_REFERENCE_PATTERNS } from './catalogs';
 import { simKindForGenre } from './gameSimulationData';
 import { Space3DConstants } from './qolbuSpace3D';
 import {
@@ -6,12 +7,15 @@ import {
   ArtStyleId,
   BlueprintPrefabSpec,
   Camera3DPresetId,
+  EnginePatternId,
   GeneratedGameBlueprintSpec,
   GeneratedMesh3DSpec,
   HybridRender5Mode,
   Mesh3DTriangle,
   Mesh3DVertex,
-  PerspectiveConnectorId
+  PerspectiveConnectorId,
+  PhysicsMode,
+  RenderMode
 } from './types';
 
 function hashString(str: string): number {
@@ -22,7 +26,39 @@ function hashString(str: string): number {
   return h;
 }
 
+export function detectEnginePatternFromPrompt(
+  prompt: string,
+  explicit?: EnginePatternId
+): EnginePatternId {
+  if (explicit) return explicit;
+  const q = prompt.toLowerCase();
+  if (q.includes('mugen') || q.includes('duel') || q.includes('1v1') || q.includes('fighting') || q.includes('pendekar')) {
+    return 'mugen';
+  }
+  if (q.includes("ren'py") || q.includes('renpy') || q.includes('visual novel') || q.includes('novel') || q.includes('cerita') || q.includes('story')) {
+    return 'renpy';
+  }
+  if (q.includes('rpg maker') || q.includes('rpgmaker') || q.includes('rpg') || q.includes('isometric') || q.includes('desa')) {
+    return 'rpgmaker';
+  }
+  if (q.includes('unreal') || q.includes('raycast') || q.includes('boss') || q.includes('crypt') || q.includes('dungeon')) {
+    return 'unreal';
+  }
+  if (q.includes('unity') || q.includes('shooter') || q.includes('space') || q.includes('danmaku') || q.includes('laser')) {
+    return 'unity';
+  }
+  if (q.includes('cocos') || q.includes('defense') || q.includes('tower') || q.includes('benteng') || q.includes('bastion')) {
+    return 'cocos';
+  }
+  if (q.includes('love2d') || q.includes('löve') || q.includes('mode-7') || q.includes('race') || q.includes('turbo') || q.includes('runner')) {
+    return 'love2d';
+  }
+  return 'godot';
+}
+
 export const MeshAndBlueprintGenerators = {
+  detectEnginePatternFromPrompt,
+
   generateMesh3DFromPrompt(
     seed: number,
     prompt: string,
@@ -114,13 +150,18 @@ export const MeshAndBlueprintGenerators = {
   generateCompleteGameBlueprint(
     seed: number,
     prompt: string,
-    activeRepoId = 'gh_axmol'
+    activeRepoId = 'gh_axmol',
+    explicitEngine?: EnginePatternId
   ): GeneratedGameBlueprintSpec {
     const q = prompt.toLowerCase();
+    const enginePattern = detectEnginePatternFromPrompt(prompt, explicitEngine);
+    const patternSpec =
+      ENGINE_REFERENCE_PATTERNS.find((p) => p.id === enginePattern) ?? ENGINE_REFERENCE_PATTERNS[0];
+
     const cameraPreset: Camera3DPresetId =
       q.includes('raycast') || q.includes('fps')
         ? 'fps_raycast'
-        : q.includes('isometric') || q.includes('iso') || q.includes('hex')
+        : q.includes('isometric') || q.includes('iso') || q.includes('hex') || enginePattern === 'rpgmaker'
           ? 'iso_fixed'
           : 'follow_3_4';
     const hybridMode: HybridRender5Mode =
@@ -128,9 +169,9 @@ export const MeshAndBlueprintGenerators = {
         ? 'raycast_pseudo3d'
         : q.includes('mode-7') || q.includes('race') || q.includes('turbo')
           ? 'mode7_voxel'
-          : q.includes('isometric') || q.includes('iso')
+          : q.includes('isometric') || q.includes('iso') || enginePattern === 'rpgmaker'
             ? 'isometric_painter'
-            : q.includes('3d')
+            : q.includes('3d') || enginePattern === 'unreal'
               ? 'real_3d_lowpoly'
               : 'hybrid_2_5d_billboard';
 
@@ -140,28 +181,72 @@ export const MeshAndBlueprintGenerators = {
     else if (hybridMode === 'mode7_voxel') perspective = '2_5d_parallax';
     else if (hybridMode === 'real_3d_lowpoly') perspective = 'third_person';
 
-    const aiMode: AiPlayMode = q.includes('autopilot') ? 'autopilot' : 'coop';
+    const aiMode: AiPlayMode = q.includes('autopilot') ? 'autopilot' : q.includes('solo') ? 'off' : 'coop';
+
     const genreId =
-      q.includes('race') || q.includes('mode-7')
-        ? 'racing'
-        : q.includes('danmaku') || q.includes('space') || q.includes('shooter')
-          ? 'shooter'
-          : q.includes('isometric') || q.includes('rpg')
-            ? 'rpg'
-            : q.includes('hex') || q.includes('bastion')
-              ? 'tower_defense'
-              : 'platformer';
+      q.includes('visual novel') || q.includes('renpy') || q.includes("ren'py") || q.includes('cerita') || q.includes('dialog')
+        ? 'visual_novel'
+        : q.includes('mugen') || q.includes('duel') || q.includes('1v1') || q.includes('fighting') || q.includes('pendekar')
+          ? 'fighting'
+          : q.includes('rhythm') || q.includes('beat')
+            ? 'rhythm'
+            : q.includes('race') || q.includes('mode-7') || q.includes('turbo')
+              ? 'racing'
+              : q.includes('danmaku') || q.includes('space') || q.includes('shooter') || q.includes('laser')
+                ? 'shooter'
+                : q.includes('hex') || q.includes('bastion') || q.includes('defense') || q.includes('tower') || q.includes('benteng')
+                  ? 'tower_defense'
+                  : q.includes('crypt') || q.includes('roguelike') || q.includes('dungeon')
+                    ? 'roguelike'
+                    : q.includes('isometric') || q.includes('rpg') || q.includes('desa')
+                      ? 'rpg'
+                      : explicitEngine
+                        ? patternSpec.defaultGenreId
+                        : 'platformer';
 
     const styleId: ArtStyleId =
       q.includes('cyber') || q.includes('neon')
         ? 'cyberpunk'
         : q.includes('voxel')
           ? 'voxel'
-          : q.includes('anime')
-            ? 'anime'
-            : 'pixel';
+          : q.includes('watercolor') || q.includes('renpy') || q.includes("ren'py")
+            ? 'watercolor'
+            : q.includes('anime') || q.includes('mugen')
+              ? 'anime'
+              : q.includes('retro') || q.includes('mode-7')
+                ? 'retro'
+                : q.includes('chibi')
+                  ? 'chibi'
+                  : q.includes('lowpoly')
+                    ? 'lowpoly'
+                    : q.includes('isometric') || q.includes('iso')
+                      ? 'isometric'
+                      : explicitEngine
+                        ? patternSpec.recommendedStyleId
+                        : 'pixel';
 
-    const weather = q.includes('storm') || q.includes('badai') || q.includes('rain') ? 'Hujan' : 'Cerah';
+    const renderMode: RenderMode = q.includes('3d')
+      ? '3D-Stack'
+      : q.includes('2d') && !q.includes('2.5d') && !q.includes('love2d')
+        ? '2D'
+        : explicitEngine
+          ? patternSpec.recommendedRenderMode
+          : '2.5D';
+
+    const physicsMode: PhysicsMode =
+      q.includes('zero-g') || q.includes('space') || genreId === 'shooter'
+        ? 'Zero-G'
+        : q.includes('realistic') || q.includes('berat') || q.includes('heavy')
+          ? 'Realistic'
+          : patternSpec.recommendedPhysicsMode;
+
+    const weather =
+      q.includes('storm') || q.includes('badai') || q.includes('rain') || q.includes('hujan') || q.includes('malam')
+        ? 'Hujan'
+        : q.includes('snow') || q.includes('salju') || q.includes('winter')
+          ? 'Salju'
+          : 'Cerah';
+
     const prefabs: BlueprintPrefabSpec[] = [
       { name: 'Hero Bowo Rig', role: 'player', meshCategory: 'character', triCount: 120, collider: 'Capsule/Box' },
       { name: 'Guardian Mob', role: 'enemy', meshCategory: 'prop', triCount: 64, collider: 'Circle' },
@@ -172,32 +257,46 @@ export const MeshAndBlueprintGenerators = {
       seed,
       title: prompt.trim() || 'Mungil Quest Forge',
       prompt,
+      enginePattern,
       genreId,
       simKind: simKindForGenre(genreId),
       perspective,
       cameraPreset,
       hybridMode,
-      physicsMode: genreId === 'shooter' ? 'Zero-G' : 'Arcade',
-      renderMode: '2.5D',
+      physicsMode,
+      renderMode,
       styleId,
       weather,
       aiMode,
-      repoStack: [activeRepoId, 'gh_axmol', 'gh_mcp_game_deck'],
+      repoStack: [activeRepoId, `pattern_${enginePattern}`, 'gh_axmol', 'gh_mcp_game_deck'],
       prefabs,
-      levelQuests: [
-        'Ch 1: Collect Shards & Awaken Shrine',
-        'Ch 2: Activate Switches & Reflect Bolts',
-        'Ch 3: Defeat Boss Kala & Escape Gate'
-      ],
+      levelQuests:
+        enginePattern === 'renpy'
+          ? [
+              'Scene 1: Pertemuan di Desa Fajar',
+              'Scene 2: Pilihan Cahaya vs Bayangan',
+              'Scene 3: Ending Penjaga Lentera'
+            ]
+          : enginePattern === 'mugen'
+            ? [
+                'Round 1: Duel Guard Bayangan (Parry Timing)',
+                'Round 2: Counter Rush Sentinel',
+                'Final Round: Boss Kala Frame-Perfect Duel'
+              ]
+            : [
+                'Ch 1: Collect Shards & Awaken Shrine',
+                'Ch 2: Activate Switches & Reflect Bolts',
+                'Ch 3: Defeat Boss Kala & Escape Gate'
+              ],
       rules: [
         { id: 'bp_1', condition: 'shard_collect', action: 'score_100', enabled: true },
         { id: 'bp_2', condition: 'enemy_defeated', action: 'heal_10', enabled: true }
       ],
       budgetReport: {
         targetFps: 30,
-        drawCallsEst: 18,
+        drawCallsEst: enginePattern === 'renpy' || enginePattern === 'love2d' ? 14 : 18,
         trisEst: 208,
-        heapMbEst: 21.5,
+        heapMbEst: enginePattern === 'renpy' ? 16.4 : 21.5,
         passesA70: true
       }
     };

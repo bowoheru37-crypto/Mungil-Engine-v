@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { Copy, ExternalLink, Share2 } from 'lucide-react';
 import { ArtStyles } from '../../engine/artStyles';
 import { BytecodeVm, MungilEngineApi } from '../../engine/bytecodeVm';
 import { Catalogs } from '../../engine/catalogs';
@@ -9,10 +10,25 @@ import { ActionButton, Card } from '../ui/Primitives';
 export const buildStandalonePlayableHtml = Generators.buildStandalonePlayableHtml;
 
 export const StudioExportTab: React.FC = () => {
-  const { state, exportFile, copyText, showBanner } = useEngineStore();
+  const {
+    state,
+    lastForgeBundle,
+    exportFile,
+    copyText,
+    showBanner,
+    getSharePayload,
+    getShareableGameUrl,
+    shareActiveGame
+  } = useEngineStore();
   const [pakStatus, setPakStatus] = useState('Ready to test lossless MPAK7 RLE compression.');
 
   const activeStyle = ArtStyles.getStyleSpec(state.styleId, state.customPalettes);
+  const sharePayload = getSharePayload();
+  const shareUrl = getShareableGameUrl(true);
+  const socialTargets = useMemo(
+    () => Generators.buildSocialShareTargets(sharePayload, shareUrl),
+    [sharePayload, shareUrl]
+  );
 
   const projectJson = useMemo(
     () =>
@@ -24,6 +40,8 @@ export const StudioExportTab: React.FC = () => {
           artStyle: state.styleId,
           renderMode: state.renderMode,
           physicsMode: state.physicsMode,
+          weather: state.weather,
+          enginePattern: lastForgeBundle?.enginePattern ?? 'godot',
           perspective: state.perspectiveConnector,
           hybridMode: state.hybridMode,
           bytecodeSrc: state.customBytecodeSrc,
@@ -38,6 +56,8 @@ export const StudioExportTab: React.FC = () => {
       state.styleId,
       state.renderMode,
       state.physicsMode,
+      state.weather,
+      lastForgeBundle?.enginePattern,
       state.perspectiveConnector,
       state.hybridMode,
       state.customBytecodeSrc,
@@ -62,6 +82,54 @@ export const StudioExportTab: React.FC = () => {
 
   return (
     <div className="space-y-4 pb-8">
+      <Card className="space-y-3" highlighted>
+        <div>
+          <h2 className="font-display text-base font-bold">Instant Share Link &amp; Social Media</h2>
+          <p className="text-xs" style={{ color: 'var(--me-text-muted)' }}>
+            Siapa pun yang membuka tautan ini langsung memainkan game hasil prompt Anda di browser HP atau desktop.
+          </p>
+        </div>
+        <div
+          className="font-mono-code truncate rounded-xl border px-3 py-2 text-xs"
+          style={{ backgroundColor: 'var(--me-bg)', borderColor: 'var(--me-border)', color: 'var(--me-primary)' }}
+        >
+          {shareUrl}
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <ActionButton onClick={() => void shareActiveGame()} className="whitespace-nowrap">
+            <Share2 className="h-4 w-4 shrink-0" />
+            <span>Share Sekarang</span>
+          </ActionButton>
+          <ActionButton
+            variant="tonal"
+            onClick={() => copyText('Playable Share Link', shareUrl)}
+            className="whitespace-nowrap"
+          >
+            <Copy className="h-4 w-4 shrink-0" />
+            <span>Copy Link</span>
+          </ActionButton>
+        </div>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {socialTargets.map((item) => (
+            <a
+              key={item.id}
+              href={item.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-opacity hover:opacity-90"
+              style={{
+                backgroundColor: 'var(--me-surface-variant)',
+                borderColor: 'var(--me-border)',
+                color: 'var(--me-text)'
+              }}
+            >
+              <span>{item.label}</span>
+              <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+            </a>
+          ))}
+        </div>
+      </Card>
+
       <Card className="space-y-3">
         <h2 className="font-display text-base font-bold">Playable HTML5, MPAK7 .PAK &amp; Project Export</h2>
         <div className="grid grid-cols-2 gap-2">
@@ -95,7 +163,11 @@ export const StudioExportTab: React.FC = () => {
               genreId: state.activeGenreId,
               stylePalette: activeStyle.palette,
               level: state.activeLevel,
-              bytecodeSrc: state.customBytecodeSrc
+              bytecodeSrc: state.customBytecodeSrc,
+              weather: state.weather,
+              speedMul: state.speedMul,
+              gravityMul: state.gravityMul,
+              enginePattern: lastForgeBundle?.enginePattern ?? 'godot'
             });
             exportFile('mungil_playable_game.html', html, 'text/html');
           }}

@@ -1,0 +1,209 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import express from 'express';
+import { createServer as createViteServer } from 'vite';
+import { WebSocket, WebSocketServer } from 'ws';
+import {
+  ClientToServerMsg,
+  MultiplayerRoomSim,
+  ServerToClientMsg,
+  validateRoomCode
+} from './src/engine/multiplayerProtocol.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const PORT = Number(process.env.PORT || 3000);
+const IS_PROD = process.env.NODE_ENV === 'production';
+
+interface PeerSession {
+  id: string;
+  ws: WebSocket;
+  roomCode: string | null;
+}
+
+const rooms = new Map<string, MultiplayerRoomSim>();
+const peers = new Map<WebSocket, PeerSession>();
+
+function getOrCreateRoom(code: string): MultiplayerRoomSim {
+  let room = rooms.get(code);
+  if (!room) {
+    room = new MultiplayerRoomSim(code, 4);
+    rooms.set(code, room);
+  }
+  return room;
+}
+
+function sendJson(ws: WebSocket, msg: ServerToClientMsg): void {
+  if (ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify(msg));
+  }
+}
+
+function broadcastRoom(roomCode: string, msg: ServerToClientMsg): void {
+  const payload = JSON.stringify(msg);
+  peers.forEach((peer) => {
+    if (peer.roomCode === roomCode && peer.ws.readyState === WebSocket.OPEN) {
+      peer.ws.send(payload);
+    }
+  });
+}
+
+async function startServer(): Promise<void> {
+  const app = express();
+  app.disable('x-powered-by');
+  app.use(express.json({ limit: '64kb' }));
+
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
+
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      service: 'mungil-engine',
+      roomsActive: rooms.size,
+      peersConnected: peers.size
+    });
+  });
+
+  app.get('/api/rooms', (_req, res) => {
+    const list: { roomCode: string; players: number; status: string; bossHp: number }[] = [];
+    rooms.forEach((r) => {
+      if (r.playerCount() > 0) {
+        list.push({
+          roomCode: r.roomCode,
+          players: r.playerCount(),
+          status: r.status,
+          bossHp: r.bossHp
+        });
+      }
+    });
+    res.json({ rooms: list.slice(0, 20) });
+  });
+
+  const server = http.createServer(app);
+  const wss = new WebSocketServer({
+    server,
+    path: '/ws/arena',
+    maxPayload: 16 * 1024
+  });
+
+  wss.on('connection', (ws) => {
+    const peerId = `p_${crypto.randomBytes(4).toString('hex')}`;
+    const session: PeerSession = { id: peerId, ws, roomCode: null };
+    peers.set(ws, session);
+
+    ws.on('message', (rawData) => {
+      let parsed: ClientToServerMsg;
+      try {
+        const text = typeof rawData === 'string' ? rawData : rawData.toString('utf8');
+        if (text.length > 4096) return;
+        parsed = JSON.parse(text) as ClientToServerMsg;
+      } catch {
+        sendJson(ws, { type: 'error', message: 'Invalid JSON frame' });
+        return;
+      }
+
+      if (!parsed || typeof parsed.type !== 'string') return;
+
+      if (parsed.type === 'ping') {
+        sendJson(ws, { type: 'pong', clientMs: Number(parsed.clientMs) || 0, serverMs: Date.now() });
+        return;
+      }
+
+      if (parsed.type === 'join') {
+        const code = validateRoomCode(parsed.roomCode);
+        if (!code) {
+          sendJson(ws, { type: 'error', message: 'Room code must be 4-8 alphanumeric characters.' });
+          return;
+        }
+        if (session.roomCode && session.roomCode !== code) {
+          const oldRoom = rooms.get(session.roomCode);
+          oldRoom?.removePlayer(session.id);
+          if (oldRoom && oldRoom.playerCount() === 0) rooms.delete(session.roomCode);
+        }
+        const room = getOrCreateRoom(code);
+        const joined = room.addPlayer(session.id, parsed.playerName);
+        if (!joined.ok) {
+          sendJson(ws, { type: 'error', message: joined.error || 'Unable to join room' });
+          return;
+        }
+        session.roomCode = code;
+        const snap = room.toSnapshot();
+        sendJson(ws, { type: 'joined', playerId: session.id, roomCode: code, snapshot: snap });
+        broadcastRoom(code, { type: 'state', snapshot: snap });
+        return;
+      }
+
+      if (!session.roomCode) return;
+      const room = rooms.get(session.roomCode);
+      if (!room) return;
+
+      if (parsed.type === 'input') {
+        room.applyPlayerInput(session.id, parsed.input, Date.now());
+      } else if (parsed.type === 'reset') {
+        room.resetRound();
+        broadcastRoom(room.roomCode, { type: 'state', snapshot: room.toSnapshot() });
+      }
+    });
+
+    ws.on('close', () => {
+      const leaving = peers.get(ws);
+      peers.delete(ws);
+      if (leaving?.roomCode) {
+        const room = rooms.get(leaving.roomCode);
+        if (room) {
+          room.removePlayer(leaving.id);
+          if (room.playerCount() === 0) {
+            rooms.delete(leaving.roomCode);
+          } else {
+            broadcastRoom(room.roomCode, { type: 'state', snapshot: room.toSnapshot() });
+          }
+        }
+      }
+    });
+  });
+
+  // Authoritative 20Hz simulation loop for active multiplayer rooms
+  const tickTimer = setInterval(() => {
+    rooms.forEach((room, code) => {
+      if (room.playerCount() === 0) {
+        rooms.delete(code);
+        return;
+      }
+      room.step(0.05);
+      broadcastRoom(code, { type: 'state', snapshot: room.toSnapshot() });
+    });
+  }, 50);
+
+  if (!IS_PROD) {
+    const vite = await createViteServer({
+      server: { middlewareMode: true, hmr: false },
+      appType: 'spa'
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(__dirname, 'dist');
+    if (fs.existsSync(distDir)) {
+      app.use(express.static(distDir, { index: 'index.html' }));
+      app.get('/{*splat}', (_req, res) => {
+        res.sendFile(path.join(distDir, 'index.html'));
+      });
+    }
+  }
+
+  server.on('close', () => clearInterval(tickTimer));
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`Mungil Engine server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start Mungil Engine server:', err);
+  process.exit(1);
+});

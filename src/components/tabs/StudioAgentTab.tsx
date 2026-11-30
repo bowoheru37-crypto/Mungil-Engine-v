@@ -11,7 +11,7 @@ export const StudioAgentTab: React.FC = () => {
   const { state, updateSettings, openStudioTab, executeLocalMcpTool, playWizardGame, loadGitHubLiveSearch, showBanner } =
     useEngineStore();
 
-  const [section, setSection] = useState(0); // 0=AI & Wizard, 1=MCP, 2=3D & GitHub, 3=Qolbu Audit
+  const [section, setSection] = useState(0); // 0=AI & Wizard, 1=MCP, 2=3D & Modules, 3=Qolbu Audit
 
   // Section 0 states
   const [prompt, setPrompt] = useState('');
@@ -34,7 +34,7 @@ export const StudioAgentTab: React.FC = () => {
   const [ghQuery, setGhQuery] = useState('');
   const [ghCategory, setGhCategory] = useState<GitHubRepoCategory>('all');
   const [ghPlugins, setGhPlugins] = useState<GitHubRepoPlugin[]>(CURATED_GITHUB_PLUGINS);
-  const [ghStatus, setGhStatus] = useState('21 Curated Offline Cleanroom Plugins');
+  const [ghStatus, setGhStatus] = useState('21 Bundled Mungil Architecture Modules');
   const [searching, setSearching] = useState(false);
 
   // Section 3 states
@@ -45,7 +45,7 @@ export const StudioAgentTab: React.FC = () => {
   return (
     <div className="space-y-4 pb-8">
       <div className="no-scrollbar flex gap-1.5 overflow-x-auto">
-        {['AI & Wizard', 'MCP (16 Tools)', '3D & GitHub', 'Qolbu Audit'].map((lbl, idx) => (
+        {['AI & Wizard', 'MCP (16 Tools)', '3D & Modules', 'Qolbu Audit'].map((lbl, idx) => (
           <FilterChip key={lbl} selected={section === idx} onClick={() => setSection(idx)} className="shrink-0">
             {lbl}
           </FilterChip>
@@ -347,10 +347,10 @@ export const StudioAgentTab: React.FC = () => {
           </Card>
 
           <Card className="space-y-2.5">
-            <h2 className="font-display text-base font-bold">GitHub Engine Plugin Hub</h2>
+            <h2 className="font-display text-base font-bold">Mungil Architecture Module Hub</h2>
             <div className="flex items-end gap-2">
               <TextField
-                label="Filter / Search GitHub"
+                label="Filter / Search Modules"
                 value={ghQuery}
                 onChange={(q) => {
                   setGhQuery(q);
@@ -394,7 +394,7 @@ export const StudioAgentTab: React.FC = () => {
                 <div key={p.id} className="flex items-center justify-between gap-2 py-1">
                   <div className="min-w-0">
                     <div className="truncate text-xs font-bold">
-                      {p.repo} ({p.starsLabel})
+                      {p.techTitle ?? p.repo} ({p.starsLabel})
                     </div>
                     <div className="truncate text-[11px]" style={{ color: 'var(--me-text-muted)' }}>
                       {p.dnaPattern}
@@ -409,7 +409,7 @@ export const StudioAgentTab: React.FC = () => {
                         hybridMode: p.recommendedHybridMode,
                         cameraPreset: p.recommendedCamera
                       }));
-                      showBanner(`Activated plugin ${p.repo}`);
+                      showBanner(`Activated module ${p.techTitle ?? p.repo}`);
                     }}
                   >
                     {state.activeGitHubRepoId === p.id ? 'Active' : 'Use'}

@@ -402,16 +402,16 @@ export const QolbuCore = {
   ] as [number, string][],
 
   ENGINE_CONNECTORS: [
-    { id: '2d_side_h', title: '2D Side Scroller', cameraAxis: 'X/Y Orthographic', drawCallBudget: 14, githubInspiration: 'phaserjs/phaser', summary: 'Classic side action with coyote time & jump buffer.' },
-    { id: '2d_side_v', title: '2D Vertical', cameraAxis: 'X/Y Vertical Scroll', drawCallBudget: 14, githubInspiration: 'pixalo/pixalo', summary: 'Vertical tower climb or arcade shmup corridor.' },
-    { id: 'top_down', title: 'Top-Down 8-Way', cameraAxis: 'X/Z Ground Plane', drawCallBudget: 16, githubInspiration: 'melonjs/melonJS', summary: 'Free 8-way exploration RPG with obstacle sliding.' },
-    { id: 'isometric', title: 'Isometric Diamond', cameraAxis: '2:1 Diamond Sort', drawCallBudget: 20, githubInspiration: 'j03m/trafficcone', summary: 'Depth-sorted isometric prisms & diamond tiles.' },
-    { id: 'hexagonal', title: 'Hex Tactical', cameraAxis: 'Axial Hex Grid', drawCallBudget: 18, githubInspiration: 'j03m/trafficcone', summary: 'Hex tile tactical positioning & range rings.' },
-    { id: '2_5d_parallax', title: '2.5D Parallax', cameraAxis: 'Multi-Layer Depth', drawCallBudget: 18, githubInspiration: 'Pixscape/pixscape', summary: 'Parallax hills + Mode-7 floor horizon.' },
-    { id: 'pseudo_3d_zstack', title: 'Pseudo-3D Sprite Stack', cameraAxis: '5-Slice Z-Stack', drawCallBudget: 20, githubInspiration: 'metafizzy/zdog', summary: 'Rotated layered character rig + articulated limbs.' },
-    { id: 'fake_3d_raycast', title: 'Fake-3D DDA Raycast', cameraAxis: 'Column Slice DDA', drawCallBudget: 24, githubInspiration: 'ssloy/tinyraycaster', summary: 'Software DDA raycast dungeon with distance fog.' },
-    { id: 'third_person', title: 'Third-Person Orbit', cameraAxis: 'Follow 3/4 LookAt', drawCallBudget: 26, githubInspiration: 'rbfx/rbfx', summary: '3D-projected follow camera & low-poly meshes.' },
-    { id: 'first_person', title: 'First-Person Corridor', cameraAxis: 'Eye-Height Yaw FPS', drawCallBudget: 24, githubInspiration: 'AghlaAbdo/42_Cub3D', summary: 'Eye-level 1.65m corridor traversal.' }
+    { id: '2d_side_h', title: '2D Side Scroller', cameraAxis: 'X/Y Orthographic', drawCallBudget: 14, githubInspiration: 'Mungil 2D Arcade Core', summary: 'Classic side action with coyote time & jump buffer.' },
+    { id: '2d_side_v', title: '2D Vertical', cameraAxis: 'X/Y Vertical Scroll', drawCallBudget: 14, githubInspiration: 'Mungil Vertical Touch Loop', summary: 'Vertical tower climb or arcade shmup corridor.' },
+    { id: 'top_down', title: 'Top-Down 8-Way', cameraAxis: 'X/Z Ground Plane', drawCallBudget: 16, githubInspiration: 'Mungil Top-Down Solver', summary: 'Free 8-way exploration RPG with obstacle sliding.' },
+    { id: 'isometric', title: 'Isometric Diamond', cameraAxis: '2:1 Diamond Sort', drawCallBudget: 20, githubInspiration: 'Mungil Iso Painter Sort', summary: 'Depth-sorted isometric prisms & diamond tiles.' },
+    { id: 'hexagonal', title: 'Hex Tactical', cameraAxis: 'Axial Hex Grid', drawCallBudget: 18, githubInspiration: 'Mungil Hex Grid Core', summary: 'Hex tile tactical positioning & range rings.' },
+    { id: '2_5d_parallax', title: '2.5D Parallax', cameraAxis: 'Multi-Layer Depth', drawCallBudget: 18, githubInspiration: 'Mungil 2.5D Layer Stack', summary: 'Parallax hills + Mode-7 floor horizon.' },
+    { id: 'pseudo_3d_zstack', title: 'Pseudo-3D Sprite Stack', cameraAxis: '5-Slice Z-Stack', drawCallBudget: 20, githubInspiration: 'Mungil 3D-Stack Rig', summary: 'Rotated layered character rig + articulated limbs.' },
+    { id: 'fake_3d_raycast', title: 'Fake-3D DDA Raycast', cameraAxis: 'Column Slice DDA', drawCallBudget: 24, githubInspiration: 'Mungil DDA Raycast', summary: 'Software DDA raycast dungeon with distance fog.' },
+    { id: 'third_person', title: 'Third-Person Orbit', cameraAxis: 'Follow 3/4 LookAt', drawCallBudget: 26, githubInspiration: 'Mungil 3/4 Orbit Core', summary: '3D-projected follow camera & low-poly meshes.' },
+    { id: 'first_person', title: 'First-Person Corridor', cameraAxis: 'Eye-Height Yaw FPS', drawCallBudget: 24, githubInspiration: 'Mungil FPS Corridor', summary: 'Eye-level 1.65m corridor traversal.' }
   ] as EngineConnectorInfo[],
 
   VISUAL_QUALITY_PROFILES: [

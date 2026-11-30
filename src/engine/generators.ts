@@ -2,9 +2,11 @@ import { ArtStyles } from './artStyles';
 import { BytecodeVm } from './bytecodeVm';
 import { simKindForGenre } from './gameSimulationData';
 import {
+  AiPlayMode,
   ArtStyleId,
   AtelierSetupSpec,
   CutsceneKeyframe,
+  EnginePatternId,
   GeneratedCharacterSpec,
   GeneratedCutsceneSpec,
   GeneratedDubbingSpec,
@@ -17,6 +19,9 @@ import {
   GeneratedStateMachineSpec,
   GeneratedTerrainSpec,
   GeneratedTrackSpec,
+  PhysicsMode,
+  RenderMode,
+  ShareableGamePayload,
   WeatherKind
 } from './types';
 
@@ -26,6 +31,58 @@ function hashString(str: string): number {
     h = (Math.imul(31, h) + str.charCodeAt(i)) | 0;
   }
   return h;
+}
+
+const VALID_STYLES: ArtStyleId[] = [
+  'pixel', 'anime', 'cartoon', 'minimal', 'retro', 'cyberpunk',
+  'lowpoly', 'watercolor', 'chibi', 'isometric', 'silhouette', 'voxel'
+];
+const VALID_ENGINES: EnginePatternId[] = [
+  'godot', 'unity', 'unreal', 'rpgmaker', 'mugen', 'renpy', 'love2d', 'cocos'
+];
+const VALID_RENDER: RenderMode[] = ['2D', '2.5D', '3D-Stack'];
+const VALID_PHYSICS: PhysicsMode[] = ['Arcade', 'Realistic', 'Zero-G'];
+const VALID_WEATHER: WeatherKind[] = ['Cerah', 'Hujan', 'Salju'];
+const VALID_AI: AiPlayMode[] = ['off', 'coop', 'autopilot'];
+
+const B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i];
+    const has1 = i + 1 < bytes.length;
+    const has2 = i + 2 < bytes.length;
+    const b1 = has1 ? bytes[i + 1] : 0;
+    const b2 = has2 ? bytes[i + 2] : 0;
+    const triple = (b0 << 16) | (b1 << 8) | b2;
+    out += B64_CHARS[(triple >> 18) & 63];
+    out += B64_CHARS[(triple >> 12) & 63];
+    if (has1) out += B64_CHARS[(triple >> 6) & 63];
+    if (has2) out += B64_CHARS[triple & 63];
+  }
+  return out;
+}
+
+function base64UrlToBytes(b64Url: string): Uint8Array {
+  const clean = b64Url.replace(/=+$/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+  const bytes: number[] = [];
+  for (let i = 0; i < clean.length; i += 4) {
+    const c0 = B64_CHARS.indexOf(clean[i]);
+    const c1 = i + 1 < clean.length ? B64_CHARS.indexOf(clean[i + 1]) : -1;
+    const c2 = i + 2 < clean.length ? B64_CHARS.indexOf(clean[i + 2]) : -1;
+    const c3 = i + 3 < clean.length ? B64_CHARS.indexOf(clean[i + 3]) : -1;
+    if (c0 < 0 || c1 < 0) throw new Error('Invalid base64url');
+    const v0 = c0;
+    const v1 = c1;
+    const v2 = c2 >= 0 ? c2 : 0;
+    const v3 = c3 >= 0 ? c3 : 0;
+    const triple = (v0 << 18) | (v1 << 12) | (v2 << 6) | v3;
+    bytes.push((triple >> 16) & 0xff);
+    if (c2 >= 0) bytes.push((triple >> 8) & 0xff);
+    if (c3 >= 0) bytes.push(triple & 0xff);
+  }
+  return new Uint8Array(bytes);
 }
 
 const ATELIER_PRESETS: Record<string, AtelierSetupSpec> = {
@@ -74,6 +131,97 @@ const ATELIER_PRESETS: Record<string, AtelierSetupSpec> = {
 export const Generators = {
   listAtelierPresets(): AtelierSetupSpec[] {
     return Object.values(ATELIER_PRESETS);
+  },
+
+  encodeGameSharePayload(payload: ShareableGamePayload): string {
+    const clean: ShareableGamePayload = {
+      v: 1,
+      title: payload.title.replace(/[<>]/g, '').trim().slice(0, 64) || 'Mungil Game',
+      prompt: payload.prompt.replace(/[<>]/g, '').trim().slice(0, 220) || payload.title,
+      enginePattern: VALID_ENGINES.includes(payload.enginePattern) ? payload.enginePattern : 'godot',
+      genreId: payload.genreId.replace(/[^a-z0-9_]/gi, '').slice(0, 24) || 'platformer',
+      renderMode: VALID_RENDER.includes(payload.renderMode) ? payload.renderMode : '2.5D',
+      physicsMode: VALID_PHYSICS.includes(payload.physicsMode) ? payload.physicsMode : 'Arcade',
+      styleId: VALID_STYLES.includes(payload.styleId) ? payload.styleId : 'pixel',
+      weather: VALID_WEATHER.includes(payload.weather) ? payload.weather : 'Cerah',
+      aiMode: VALID_AI.includes(payload.aiMode) ? payload.aiMode : 'coop',
+      activeLevel: Math.min(3, Math.max(1, Math.round(payload.activeLevel || 1))),
+      speedMul: Math.min(1.8, Math.max(0.6, Number((payload.speedMul || 1).toFixed(2)))),
+      gravityMul: Math.min(1.8, Math.max(0, Number((payload.gravityMul ?? 1).toFixed(2))))
+    };
+    const bytes = new TextEncoder().encode(JSON.stringify(clean));
+    return bytesToBase64Url(bytes);
+  },
+
+  decodeGameSharePayload(rawInput: string): ShareableGamePayload | null {
+    try {
+      let token = rawInput.trim();
+      if (!token) return null;
+      const hashIdx = token.indexOf('#g=');
+      if (hashIdx >= 0) token = token.slice(hashIdx + 3);
+      else if (token.startsWith('g=')) token = token.slice(2);
+      const ampIdx = token.indexOf('&');
+      if (ampIdx >= 0) token = token.slice(0, ampIdx);
+      if (!token || token.length > 2048) return null;
+
+      const bytes = base64UrlToBytes(token);
+      const parsed = JSON.parse(new TextDecoder().decode(bytes)) as Partial<ShareableGamePayload>;
+      if (!parsed || typeof parsed !== 'object' || parsed.v !== 1) return null;
+      if (typeof parsed.title !== 'string' || typeof parsed.prompt !== 'string') return null;
+
+      return {
+        v: 1,
+        title: parsed.title.replace(/[<>]/g, '').trim().slice(0, 64) || 'Shared Mungil Game',
+        prompt: parsed.prompt.replace(/[<>]/g, '').trim().slice(0, 220) || 'Shared Mungil Quest',
+        enginePattern: VALID_ENGINES.includes(parsed.enginePattern as EnginePatternId)
+          ? (parsed.enginePattern as EnginePatternId)
+          : 'godot',
+        genreId:
+          typeof parsed.genreId === 'string' && parsed.genreId
+            ? parsed.genreId.replace(/[^a-z0-9_]/gi, '').slice(0, 24)
+            : 'platformer',
+        renderMode: VALID_RENDER.includes(parsed.renderMode as RenderMode)
+          ? (parsed.renderMode as RenderMode)
+          : '2.5D',
+        physicsMode: VALID_PHYSICS.includes(parsed.physicsMode as PhysicsMode)
+          ? (parsed.physicsMode as PhysicsMode)
+          : 'Arcade',
+        styleId: VALID_STYLES.includes(parsed.styleId as ArtStyleId)
+          ? (parsed.styleId as ArtStyleId)
+          : 'pixel',
+        weather: VALID_WEATHER.includes(parsed.weather as WeatherKind)
+          ? (parsed.weather as WeatherKind)
+          : 'Cerah',
+        aiMode: VALID_AI.includes(parsed.aiMode as AiPlayMode)
+          ? (parsed.aiMode as AiPlayMode)
+          : 'coop',
+        activeLevel: Math.min(3, Math.max(1, Math.round(Number(parsed.activeLevel) || 1))),
+        speedMul: Math.min(1.8, Math.max(0.6, Number(parsed.speedMul) || 1)),
+        gravityMul: Math.min(1.8, Math.max(0, Number.isFinite(Number(parsed.gravityMul)) ? Number(parsed.gravityMul) : 1))
+      };
+    } catch {
+      return null;
+    }
+  },
+
+  buildSocialShareText(payload: ShareableGamePayload, url: string): string {
+    return `Mainkan "${payload.title}" (${payload.genreId.toUpperCase()} · ${payload.enginePattern.toUpperCase()} · ${payload.styleId}) dibuat 1-prompt di Mungil Engine! Buka & langsung main di HP/Web: ${url}`;
+  },
+
+  buildSocialShareTargets(
+    payload: ShareableGamePayload,
+    url: string
+  ): { id: string; label: string; href: string }[] {
+    const shareText = this.buildSocialShareText(payload, url);
+    const encUrl = encodeURIComponent(url);
+    const encText = encodeURIComponent(shareText);
+    const encShort = encodeURIComponent(`Mainkan game "${payload.title}" buatan 1-prompt di Mungil Engine!`);
+    return [
+      { id: 'whatsapp', label: 'WhatsApp', href: `https://wa.me/?text=${encText}` },
+      { id: 'x', label: 'X / Twitter', href: `https://twitter.com/intent/tweet?text=${encShort}&url=${encUrl}` },
+      { id: 'telegram', label: 'Telegram', href: `https://t.me/share/url?url=${encUrl}&text=${encShort}` },
+      { id: 'facebook', label: 'Facebook', href: `https://www.facebook.com/sharer/sharer.php?u=${encUrl}` }
+    ];
   },
 
   generateCharacter(seed: number, dimension: string, archetype: string): GeneratedCharacterSpec {
@@ -477,6 +625,10 @@ export const Generators = {
     stylePalette: string[];
     level: number;
     bytecodeSrc: string;
+    weather?: WeatherKind;
+    speedMul?: number;
+    gravityMul?: number;
+    enginePattern?: EnginePatternId;
   }): string {
     const escapeHtmlAttr = (str: string): string =>
       str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -494,7 +646,11 @@ export const Generators = {
       genreId: opts.genreId,
       level: opts.level,
       palette: opts.stylePalette.slice(0, 6),
-      bytecodeLines: opts.bytecodeSrc.split('\n').length
+      bytecodeLines: opts.bytecodeSrc.split('\n').length,
+      weather: opts.weather ?? 'Cerah',
+      speedMul: opts.speedMul ?? 1,
+      gravityMul: opts.gravityMul ?? 1,
+      enginePattern: opts.enginePattern ?? 'godot'
     });
 
     return `<!doctype html>
@@ -545,7 +701,7 @@ function loop(now){
   if(!won){
     const mx=(keys.r?1:0)-(keys.l?1:0);
     if(mx!==0)p.f=mx;
-    p.vx=mx*210;p.vy+=820*dt;
+    p.vx=mx*210*(CFG.speedMul||1);p.vy+=820*(CFG.gravityMul??1)*dt;
     if(keys.j&&p.g){p.vy=-360;p.g=false}
     if(keys.a&&p.atk<=0){p.atk=0.22;if(mob.hp>0&&Math.hypot(p.x-mob.x,p.y-mob.y)<54){mob.hp--;score+=50}}
     p.atk=Math.max(0,p.atk-dt);
@@ -559,6 +715,7 @@ function loop(now){
     hud.textContent=won?'VICTORY · Score '+score:'Shards '+got+'/3 · Score '+score;
   }
   ctx.fillStyle=pal[0]||'#0b1221';ctx.fillRect(0,0,w,h);
+  if(CFG.weather==='Hujan'){ctx.fillStyle='rgba(56,189,248,0.35)';for(let i=0;i<18;i++){ctx.fillRect((i*47+(now*0.2))%w,(i*31+(now*0.45))%ground,2,10)}}
   ctx.fillStyle=pal[2]||'#34d399';ctx.fillRect(0,ground,w,56);
   ctx.fillStyle='#fbbf24';ctx.fillRect(w-56,ground-64,34,64);
   shards.forEach(s=>{if(!s.ok){ctx.fillStyle=pal[1]||'#38bdf8';ctx.beginPath();ctx.arc(s.x,ground-54,9,0,7);ctx.fill()}});

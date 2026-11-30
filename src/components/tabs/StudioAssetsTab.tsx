@@ -187,7 +187,7 @@ export const StudioAssetsTab: React.FC = () => {
 
       {/* 16x16 Pixel Sprite Editor */}
       <Card className="space-y-2.5">
-        <h2 className="font-display text-base font-bold">16x16 Pixel Sprite Editor (Aseprite Style)</h2>
+        <h2 className="font-display text-base font-bold">16x16 Pixel Sprite Editor</h2>
         <div className="flex items-center gap-2">
           {SWATCH_COLORS.map((col, idx) => (
             <button
@@ -272,7 +272,7 @@ export const StudioAssetsTab: React.FC = () => {
 
       {/* 12x8 Tilemap Editor */}
       <Card className="space-y-2.5">
-        <h2 className="font-display text-base font-bold">12x8 Tilemap Editor (Tiled Schema)</h2>
+        <h2 className="font-display text-base font-bold">12x8 Tilemap Editor</h2>
         <div className="grid grid-cols-4 gap-1.5">
           {TILE_LABELS.map((lbl, idx) => (
             <FilterChip key={lbl} selected={activeTileBrush === idx} onClick={() => setActiveTileBrush(idx)}>

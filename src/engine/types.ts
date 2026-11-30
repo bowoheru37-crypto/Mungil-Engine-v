@@ -1,3 +1,5 @@
+import type { UnifiedEditorConfig } from './editorSuite';
+
 export type LanguageCode = 'id' | 'en' | 'ja' | 'ko' | 'es';
 
 export const LANGUAGE_OPTIONS: { code: LanguageCode; label: string }[] = [
@@ -44,6 +46,7 @@ export type GameShellState =
   | 'STUDIO';
 
 export type StudioTab =
+  | 'editor'
   | 'play'
   | 'scene'
   | 'agent'
@@ -58,6 +61,7 @@ export type StudioTab =
   | 'export';
 
 export const STUDIO_TABS: StudioTab[] = [
+  'editor',
   'play',
   'scene',
   'agent',
@@ -110,7 +114,8 @@ export type GenreSimulationKind =
   | 'BRAWLER'
   | 'DEFENSE'
   | 'COLLECTOR'
-  | 'VISUAL_NOVEL';
+  | 'VISUAL_NOVEL'
+  | 'PONG';
 
 export type CharacterAnimState =
   | 'idle'
@@ -513,10 +518,35 @@ export interface BlueprintBudgetReport {
   passesA70: boolean;
 }
 
+export type EnginePatternId =
+  | 'godot'
+  | 'unity'
+  | 'unreal'
+  | 'rpgmaker'
+  | 'mugen'
+  | 'renpy'
+  | 'love2d'
+  | 'cocos';
+
+export interface EngineReferencePattern {
+  id: EnginePatternId;
+  name: string;
+  chipLabel?: string;
+  specialty: string;
+  architecture: string;
+  defaultGenreId: string;
+  recommendedRenderMode: RenderMode;
+  recommendedStyleId: ArtStyleId;
+  recommendedPhysicsMode: PhysicsMode;
+  mobileBudgetNote: string;
+  samplePrompt: string;
+}
+
 export interface GeneratedGameBlueprintSpec {
   seed: number;
   title: string;
   prompt: string;
+  enginePattern: EnginePatternId;
   genreId: string;
   simKind: GenreSimulationKind;
   perspective: PerspectiveConnectorId;
@@ -532,6 +562,22 @@ export interface GeneratedGameBlueprintSpec {
   levelQuests: string[];
   rules: EventRuleSpec[];
   budgetReport: BlueprintBudgetReport;
+}
+
+export interface ShareableGamePayload {
+  v: 1;
+  title: string;
+  prompt: string;
+  enginePattern: EnginePatternId;
+  genreId: string;
+  renderMode: RenderMode;
+  physicsMode: PhysicsMode;
+  styleId: ArtStyleId;
+  weather: WeatherKind;
+  aiMode: AiPlayMode;
+  activeLevel: number;
+  speedMul: number;
+  gravityMul: number;
 }
 
 export type PhysicsPresetId = 'normal' | 'bouncy' | 'heavy' | 'ghost' | 'slippery' | 'ball';
@@ -645,13 +691,14 @@ export const GITHUB_REPO_CATEGORIES: { id: GitHubRepoCategory; label: string }[]
   { id: 'mode7_voxel', label: 'Mode-7 & Voxel Space' },
   { id: 'isometric_2_5d', label: 'Isometric & 2.5D' },
   { id: 'web_mobile_lightweight', label: 'Web & Mobile Engines' },
-  { id: '3d_mesh_generators', label: '3D Generators (Tripo/Meshy)' },
+  { id: '3d_mesh_generators', label: '3D Mesh Generators' },
   { id: 'ai_game_generators', label: 'AI Game Forge & MCP' }
 ];
 
 export interface GitHubRepoPlugin {
   id: string;
   repo: string;
+  techTitle?: string;
   url: string;
   category: GitHubRepoCategory;
   license: string;
@@ -700,6 +747,7 @@ export interface AppUiState {
   speedMul: number;
   gravityMul: number;
   touchConfig: TouchControlConfig;
+  editorConfig: UnifiedEditorConfig;
   darkTheme: boolean;
   lang: LanguageCode;
   fontSizePx: number;
@@ -721,4 +769,21 @@ export interface AppUiState {
   customBytecodeSrc: string;
   statusBanner: string | null;
   mcpLogs: string[];
+  local2pMode?: boolean;
+  recordedClip?: {
+    url: string;
+    sizeKb: number;
+    mimeType: string;
+    durationSec: number;
+    timestamp: string;
+  } | null;
+  v4Checkpoints?: {
+    validasi: boolean;
+    keamanan: boolean;
+    snapshot: boolean;
+    kapabilitas: boolean;
+    gamepad: boolean;
+    rekam: boolean;
+    multiplayer: boolean;
+  };
 }
