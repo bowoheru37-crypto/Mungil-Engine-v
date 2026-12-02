@@ -11,6 +11,15 @@ import { SoundEngine } from '../engine/soundEngine';
 import { useEngineStore } from '../state/useEngineStore';
 import { ActionButton } from './ui/Primitives';
 
+function findFirstConnectedGamepad(pads: GamepadList | null): Gamepad | null {
+  if (!pads) return null;
+  for (let i = 0; i < pads.length; i++) {
+    const pad = pads[i];
+    if (pad?.connected) return pad;
+  }
+  return null;
+}
+
 const VirtualJoystick: React.FC<{
   diameterPx: number;
   deadzone: number;
@@ -212,7 +221,7 @@ export const GameShellScreen: React.FC = () => {
     const syncConnected = () => {
       if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') return;
       const pads = navigator.getGamepads();
-      const first = pads ? Array.from(pads).find((p) => p && p.connected) : null;
+      const first = findFirstConnectedGamepad(pads);
       if (first) {
         setGamepadInfo({ connected: true, name: first.id || 'Gamepad' });
         markV4Checkpoint('gamepad', true);
@@ -391,6 +400,23 @@ export const GameShellScreen: React.FC = () => {
     let lastHudSig = '';
     let lastStaticDrawSig = '';
     let currentFps = latestStateRef.current.deviceProfile.targetFps;
+    const cfg: SimConfig = {
+      physicsMode: latestStateRef.current.physicsMode,
+      renderMode: latestStateRef.current.renderMode,
+      weather: latestStateRef.current.weather,
+      practiceMode: latestStateRef.current.practiceMode,
+      speedMul: latestStateRef.current.speedMul,
+      gravityMul: latestStateRef.current.gravityMul,
+      eventRules: latestStateRef.current.eventRules,
+      editorConfig: latestStateRef.current.editorConfig
+    };
+    const input: SimInput = {
+      moveX: 0, moveY: 0, jumpPressed: false, jumpHeld: false,
+      attackPressed: false, dashPressed: false, burstPressed: false,
+      p2MoveX: 0, p2MoveY: 0, p2AttackPressed: false, p2DashPressed: false
+    };
+    const allEvents: SimEvent[] = [];
+    const stepEvents: SimEvent[] = [];
 
     const scheduleNextTick = () => {
       if (document.hidden) {
@@ -467,24 +493,22 @@ export const GameShellScreen: React.FC = () => {
           }
         }
 
-        const cfg: SimConfig = {
-          physicsMode: cur.physicsMode,
-          renderMode: cur.renderMode,
-          weather: cur.weather,
-          practiceMode: cur.practiceMode,
-          speedMul: cur.speedMul,
-          gravityMul: cur.gravityMul,
-          eventRules: cur.eventRules,
-          editorConfig: cur.editorConfig
-        };
+        cfg.physicsMode = cur.physicsMode;
+        cfg.renderMode = cur.renderMode;
+        cfg.weather = cur.weather;
+        cfg.practiceMode = cur.practiceMode;
+        cfg.speedMul = cur.speedMul;
+        cfg.gravityMul = cur.gravityMul;
+        cfg.eventRules = cur.eventRules;
+        cfg.editorConfig = cur.editorConfig;
 
         let steps = 0;
-        const allEvents: SimEvent[] = [];
+        allEvents.length = 0;
 
         // Poll standard HTML5 Gamepad controller (A=Jump, B=Atk, X=Dash, Y=Pause, Start=Start/Resume)
         if (cur.editorConfig.io.autoPollGamepad && typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function') {
           const pads = navigator.getGamepads();
-          const gp = pads ? Array.from(pads).find((p) => p && p.connected) : null;
+          const gp = findFirstConnectedGamepad(pads);
           if (gp) {
             const dz = cur.editorConfig.io.gamepadDeadzone ?? cur.touchConfig.deadzone;
             const dpadX = (gp.buttons[15]?.pressed ? 1 : 0) - (gp.buttons[14]?.pressed ? 1 : 0);
@@ -561,19 +585,17 @@ export const GameShellScreen: React.FC = () => {
           const p2mx = Math.abs(p2kx) > 0 ? p2kx : p2TouchMoveRef.current.x;
           const p2my = Math.abs(p2ky) > 0 ? p2ky : p2TouchMoveRef.current.y;
 
-          const input: SimInput = {
-            moveX: mx,
-            moveY: my,
-            jumpPressed: queuedRef.current.jumpPressed,
-            jumpHeld: queuedRef.current.jumpHoldFrames > 0,
-            attackPressed: queuedRef.current.attackPressed,
-            dashPressed: queuedRef.current.dashPressed,
-            burstPressed: queuedRef.current.burstPressed,
-            p2MoveX: p2mx,
-            p2MoveY: p2my,
-            p2AttackPressed: queuedRef.current.p2AttackPressed,
-            p2DashPressed: queuedRef.current.p2DashPressed
-          };
+          input.moveX = mx;
+          input.moveY = my;
+          input.jumpPressed = queuedRef.current.jumpPressed;
+          input.jumpHeld = queuedRef.current.jumpHoldFrames > 0;
+          input.attackPressed = queuedRef.current.attackPressed;
+          input.dashPressed = queuedRef.current.dashPressed;
+          input.burstPressed = queuedRef.current.burstPressed;
+          input.p2MoveX = p2mx;
+          input.p2MoveY = p2my;
+          input.p2AttackPressed = queuedRef.current.p2AttackPressed;
+          input.p2DashPressed = queuedRef.current.p2DashPressed;
           queuedRef.current.jumpPressed = false;
           if (queuedRef.current.jumpHoldFrames > 0) queuedRef.current.jumpHoldFrames--;
           queuedRef.current.attackPressed = false;
@@ -582,9 +604,10 @@ export const GameShellScreen: React.FC = () => {
           queuedRef.current.p2AttackPressed = false;
           queuedRef.current.p2DashPressed = false;
 
-          allEvents.push(
-            ...GameSimulation.stepGameWorld(activeWorldRef.current, input, fixedDt, cfg, cur.aiMode)
-          );
+          GameSimulation.stepGameWorld(activeWorldRef.current, input, fixedDt, cfg, cur.aiMode, stepEvents);
+          for (let eventIndex = 0; eventIndex < stepEvents.length; eventIndex++) {
+            allEvents.push(stepEvents[eventIndex]);
+          }
           accum -= fixedDt;
           steps++;
         }
