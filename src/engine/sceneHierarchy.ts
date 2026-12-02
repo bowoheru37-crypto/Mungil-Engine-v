@@ -266,7 +266,7 @@ export const SceneHierarchy = {
           y: boundedWorld(parent.y + scaledX * sinA + scaledY * cosA, parent.y),
           scaleX: clamp(localScaleX * parent.scaleX, 0.01, 100),
           scaleY: clamp(localScaleY * parent.scaleY, 0.01, 100),
-          rotationDeg: localRotation + parent.rotationDeg
+          rotationDeg: boundedWorld(localRotation + parent.rotationDeg, parent.rotationDeg)
         };
         updates.set(child.id, next);
         propagate(next);
