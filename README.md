@@ -22,3 +22,13 @@ The current Forge is a deterministic, offline rules pipeline. Its six named stag
 ## Verification and platform limits
 
 The production GPU renderer, IndexedDB-backed project storage, and explicit project backup/restore workflow remain future work. Native Android compatibility and physical itel A70 benchmarks require separate validation. Canvas 2D is the compatibility renderer; WebGL2/WebGPU must not be represented as production-ready until implemented and tested.
+
+## RUN47 reliability and variation update
+
+- Repeated identical prompts receive fresh session-unique procedural seeds by default; pass an explicit seed to AiMcpAgent.runMultiAgentGameForge when exact replay is required.
+- Save JSON imports are rejected above 512 KiB before FileReader allocation.
+- Static PWA assets use cache-first retrieval after the first successful fetch to avoid unnecessary network wakeups; cache admission and trimming remain bounded.
+- Multiplayer WebSocket ingress is bounded by a 4 KiB frame limit, same-origin/explicit production Origin allowlist, 64 connections, 16 active rooms, a per-connection token bucket, a 30-second heartbeat, and a 128 KiB outbound backpressure threshold.
+- The bootstrap now handles a missing root element without a null assertion.
+
+These are code-level safeguards, not evidence of physical-device thermal, memory, or ANR measurements. The server still has no user authentication; room codes are coordination identifiers, not secrets. Configure ALLOWED_WS_ORIGINS as a comma-separated list of exact production origins when deploying behind a proxy.
