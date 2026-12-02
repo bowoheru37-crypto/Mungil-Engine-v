@@ -84,6 +84,8 @@ class SoundEngineService {
   private bgmTimer: number | null = null;
   private bgmStep = 0;
   private lastUiHoverMs = 0;
+  private readonly pendingSfxTimers = new Set<number>();
+  private static readonly MAX_PENDING_SFX_TIMERS = 64;
 
   readonly LEVEL_TRACKS = LEVEL_TRACKS;
 
@@ -120,7 +122,11 @@ class SoundEngineService {
       }
     }
     if (this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
+      try {
+        void this.ctx.resume().catch(() => {});
+      } catch {
+        // Embedded browsers may reject resume synchronously before a user gesture.
+      }
     }
     return this.ctx;
   }
@@ -131,7 +137,10 @@ class SoundEngineService {
 
   setMuted(value: boolean): void {
     this.muted = value;
-    if (value) this.stopTracker();
+    if (value) {
+      this.stopTracker();
+      this.clearPendingSfx();
+    }
   }
 
   isMuted(): boolean {
@@ -158,6 +167,7 @@ class SoundEngineService {
   suspend(): void {
     this.suspended = true;
     this.stopTracker();
+    this.clearPendingSfx();
     if (this.ctx?.state === 'running') {
       void this.ctx.suspend().catch(() => {});
     }
@@ -212,6 +222,23 @@ class SoundEngineService {
     }
   }
 
+  private scheduleSfx(callback: () => void, delayMs: number): void {
+    if (typeof window === 'undefined' || this.muted || this.suspended ||
+        this.pendingSfxTimers.size >= SoundEngineService.MAX_PENDING_SFX_TIMERS) return;
+    const timer = window.setTimeout(() => {
+      this.pendingSfxTimers.delete(timer);
+      if (!this.muted && !this.suspended) callback();
+    }, Math.max(0, Math.min(1000, delayMs)));
+    this.pendingSfxTimers.add(timer);
+  }
+
+  private clearPendingSfx(): void {
+    if (typeof window !== 'undefined') {
+      this.pendingSfxTimers.forEach((timer) => window.clearTimeout(timer));
+    }
+    this.pendingSfxTimers.clear();
+  }
+
   private launchTrackerLoop(): void {
     this.bgmStep = 0;
     const tick = () => {
@@ -261,7 +288,7 @@ class SoundEngineService {
   }
 
   playCustomSfx(spec: GeneratedSfxSpec): void {
-    if (this.muted || this.suspended) return;
+    if (this.muted || this.suspended || !spec || typeof spec !== 'object') return;
     const wave = (['sine', 'square', 'sawtooth', 'triangle'].includes(spec.wave)
       ? spec.wave
       : 'triangle') as OscillatorType;
@@ -283,9 +310,10 @@ class SoundEngineService {
     if (!isUi && kind !== 'footstep') {
       this.duckUntilMs = nowMs + 240;
     }
+    const safePanOffset = Number.isFinite(panOffsetX) ? Math.max(-4800, Math.min(4800, panOffsetX)) : 0;
     const jitter = isUi ? 1 : 0.92 + Math.random() * 0.16;
-    const atten = isUi ? 1 : Math.max(0.35, 1 - Math.min(1, Math.abs(panOffsetX) / 480) * 0.55);
-    const pan = isUi ? 0 : Math.min(0.8, Math.max(-0.8, panOffsetX / 360));
+    const atten = isUi ? 1 : Math.max(0.35, 1 - Math.min(1, Math.abs(safePanOffset) / 480) * 0.55);
+    const pan = isUi ? 0 : Math.min(0.8, Math.max(-0.8, safePanOffset / 360));
 
     switch (kind) {
       case 'footstep':
@@ -311,7 +339,7 @@ class SoundEngineService {
         break;
       case 'potion':
         this.playTone(440, 880, 0.14, 'sine', 0.18);
-        window.setTimeout(() => this.playTone(660, 1180, 0.13, 'triangle', 0.14), 50);
+        this.scheduleSfx(() => this.playTone(660, 1180, 0.13, 'triangle', 0.14), 50);
         break;
       case 'coin':
         this.playTone(680 * jitter, 1020 * jitter, 0.1, 'sine', 0.18 * atten, pan);
@@ -333,22 +361,22 @@ class SoundEngineService {
         break;
       case 'boss_phase':
         this.playTone(130, 260, 0.24, 'sawtooth', 0.22);
-        window.setTimeout(() => this.playTone(196, 392, 0.2, 'square', 0.14), 70);
+        this.scheduleSfx(() => this.playTone(196, 392, 0.2, 'square', 0.14), 70);
         break;
       case 'level_clear':
         this.playTone(392, 523.25, 0.13, 'triangle', 0.2);
-        window.setTimeout(() => this.playTone(523.25, 659.25, 0.15, 'triangle', 0.2), 90);
-        window.setTimeout(() => this.playTone(659.25, 783.99, 0.2, 'triangle', 0.22), 180);
+        this.scheduleSfx(() => this.playTone(523.25, 659.25, 0.15, 'triangle', 0.2), 90);
+        this.scheduleSfx(() => this.playTone(659.25, 783.99, 0.2, 'triangle', 0.22), 180);
         break;
       case 'victory':
         this.playTone(523.25, 587.33, 0.13, 'triangle', 0.22);
-        window.setTimeout(() => this.playTone(659.25, 783.99, 0.14, 'triangle', 0.22), 100);
-        window.setTimeout(() => this.playTone(783.99, 1046.5, 0.26, 'triangle', 0.24), 200);
+        this.scheduleSfx(() => this.playTone(659.25, 783.99, 0.14, 'triangle', 0.22), 100);
+        this.scheduleSfx(() => this.playTone(783.99, 1046.5, 0.26, 'triangle', 0.24), 200);
         break;
       case 'gameover':
         this.playTone(293.66, 220, 0.16, 'sawtooth', 0.2);
-        window.setTimeout(() => this.playTone(220, 146.83, 0.2, 'sawtooth', 0.2), 130);
-        window.setTimeout(() => this.playTone(146.83, 88, 0.28, 'triangle', 0.18), 260);
+        this.scheduleSfx(() => this.playTone(220, 146.83, 0.2, 'sawtooth', 0.2), 130);
+        this.scheduleSfx(() => this.playTone(146.83, 88, 0.28, 'triangle', 0.18), 260);
         break;
       case 'ui_tab':
         this.playTone(480, 680, 0.05, 'triangle', 0.11);
