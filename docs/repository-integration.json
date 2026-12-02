@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "canonicalRepository": "bowoheru37-crypto/Mungil-Engine-v",
+  "integrationMode": "pinned-git-submodules",
+  "components": [
+    {
+      "id": "web-studio",
+      "repository": "bowoheru37-crypto/Mungil-Engine-v",
+      "revision": "e13f813a25ea37d8db52f24262233bc9e2373164",
+      "path": ".",
+      "role": "canonical-web-product-and-orchestrator",
+      "status": "current-main"
+    },
+    {
+      "id": "android-native",
+      "repository": "bowoheru37-crypto/MungilEngine",
+      "revision": "e44f478eff4e7e67db396d9de42c6bf3c442bbb5",
+      "path": "integrations/android-native",
+      "role": "kotlin-android-and-portable-c99-runtime",
+      "status": "pinned-upstream-main",
+      "licenseReview": "required-before-source-redistribution"
+    },
+    {
+      "id": "prompt-prototype",
+      "repository": "bowoheru37-crypto/Mungil-engine-prompt-",
+      "revision": "35dcc5d92080402e0532bedfaa9b708e57395de4",
+      "path": "integrations/prompt-prototype",
+      "role": "javascript-reference-parser-simulation-renderer-audio",
+      "status": "pinned-upstream-main",
+      "licenseReview": "required-before-source-redistribution"
+    }
+  ],
+  "contract": {
+    "name": "GameProjectSpec",
+    "version": "to-be-defined-in-follow-up",
+    "seedPolicy": "explicit-seed-reproducible-otherwise-fresh",
+    "constraints": "hard-user-requirements-override-procedural-variation",
+    "adapters": ["web-canvas-webgl-webaudio", "android-kotlin-portable-c99"]
+  },
+  "releaseGates": [
+    "license-and-provenance-review",
+    "schema-validation-and-cross-engine-golden-tests",
+    "web-lint-typecheck-tests-production-build",
+    "android-jvm-tests-and-debug-release-build",
+    "portable-c99-gcc-clang-sanitizers",
+    "browser-runtime-smoke-and-memory-lifecycle",
+    "physical-device-performance-and-thermal-benchmark",
+    "security-and-dependency-audit"
+  ]
+}
