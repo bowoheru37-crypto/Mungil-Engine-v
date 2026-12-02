@@ -10,6 +10,7 @@ test('default forge seeds differ for repeated identical prompts', () => {
   assert.notDeepEqual(first.character.spriteGrid, second.character.spriteGrid);
   assert.notDeepEqual(first.track.leadNotes, second.track.leadNotes);
   assert.notEqual(first.sfx.freqStart, second.sfx.freqStart);
+  assert.notDeepEqual(first.blueprint.worldVariation, second.blueprint.worldVariation);
 });
 
 test('explicit forge seeds are reproducible', () => {
