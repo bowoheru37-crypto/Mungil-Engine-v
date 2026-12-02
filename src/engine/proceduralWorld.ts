@@ -161,7 +161,7 @@ export function generateWorldVariation(
       }
     }
     if (y === centerY) {
-      row = row.slice(0, 1) + 'S' + row.slice(2, -1) + 'G' + row.slice(-1);
+      row = row.slice(0, 1) + 'S' + row.slice(2, -2) + 'G' + row.slice(-1);
     }
     return row;
   });
