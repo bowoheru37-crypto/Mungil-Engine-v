@@ -99,14 +99,14 @@ test('SceneHierarchy preserves off-canvas child world transforms', () => {
 test('SceneHierarchy terminates safely on malformed cyclic parent links', () => {
   const entities = SceneHierarchy.createDefaultSceneEntities().map((node) => {
     if (node.id === 'ent_bowo') return { ...node, parentId: 'ent_luma' };
-    if (node.id === 'ent_luma') return { ...node, parentId: 'ent_bowo' };
+    if (node.id === 'ent_luma') return { ...node, parentId: 'ent_bowo', localRotationDeg: Number.MAX_VALUE };
     return node;
   });
 
   const updated = SceneHierarchy.updateEntityTransform(entities, 'ent_bowo', {
     newX: 120,
     newY: 140,
-    newRotDeg: 15
+    newRotDeg: Number.MAX_VALUE
   });
 
   assert.equal(updated.length, entities.length);
