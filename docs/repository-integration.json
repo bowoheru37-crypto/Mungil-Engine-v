@@ -1,50 +1,43 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "canonicalRepository": "bowoheru37-crypto/Mungil-Engine-v",
-  "integrationMode": "pinned-git-submodules",
-  "components": [
-    {
-      "id": "web-studio",
-      "repository": "bowoheru37-crypto/Mungil-Engine-v",
-      "revision": "e13f813a25ea37d8db52f24262233bc9e2373164",
-      "path": ".",
-      "role": "canonical-web-product-and-orchestrator",
-      "status": "current-main"
-    },
-    {
-      "id": "android-native",
-      "repository": "bowoheru37-crypto/MungilEngine",
-      "revision": "e44f478eff4e7e67db396d9de42c6bf3c442bbb5",
-      "path": "integrations/android-native",
-      "role": "kotlin-android-and-portable-c99-runtime",
-      "status": "pinned-upstream-main",
-      "licenseReview": "required-before-source-redistribution"
-    },
-    {
-      "id": "prompt-prototype",
-      "repository": "bowoheru37-crypto/Mungil-engine-prompt-",
-      "revision": "35dcc5d92080402e0532bedfaa9b708e57395de4",
-      "path": "integrations/prompt-prototype",
-      "role": "javascript-reference-parser-simulation-renderer-audio",
-      "status": "pinned-upstream-main",
-      "licenseReview": "required-before-source-redistribution"
-    }
+  "integrationMode": "unified-workspace-with-pinned-git-submodules",
+  "repositories": [
+    {"id":"web-studio","repository":"bowoheru37-crypto/Mungil-Engine-v","revision":"b3d0ced6ba79914ea76dd042e28b55fe44c651a6","path":".","domain":"game-generator-web","role":"canonical-orchestrator","access":"public"},
+    {"id":"android-native","repository":"bowoheru37-crypto/MungilEngine","revision":"e44f478eff4e7e67db52f24262233bc3f442bbb5","path":"integrations/android-native","domain":"game-engine","role":"kotlin-android-portable-c99-local-ai","access":"public","licenseReview":"root-license-not-found"},
+    {"id":"prompt-prototype","repository":"bowoheru37-crypto/Mungil-engine-prompt-","revision":"35dcc5d92080402e0532bedfaa9b708e57395de4","path":"integrations/prompt-prototype","domain":"game-engine","role":"javascript-prompt-simulation-render-audio-prototype","access":"public","licenseReview":"root-license-not-found"},
+    {"id":"graphics-design-editor","repository":"bowoheru37-crypto/graphics-design-editor","revision":"35635f51441aa40838ffc5ff11319e949a329f16","path":"integrations/studios/graphics-design-editor","domain":"creative-studio","role":"graphics-and-layout-editor","access":"public","licenseReview":"root-license-not-found"},
+    {"id":"pocket-app-studio","repository":"bowoheru37-crypto/pocket-app-studio","revision":"8a15e786105d1643f404cd0e7dd6c19f264f5ff2","path":"integrations/studios/pocket-app-studio","domain":"app-builder","role":"mobile-app-studio","access":"public","licenseReview":"root-license-not-found"},
+    {"id":"asset-craft-studio","repository":"bowoheru37-crypto/asset-craft-studio","revision":"f2664c8c5e2d9910e654241c2fb57ff381e0176c","path":"integrations/quarantine/asset-craft-studio","domain":"asset-pipeline","role":"asset-creation-and-management","access":"public","securityHold":"tracked-root-.env-file-413-bytes-review-and-rotate-secrets-before-use"},
+    {"id":"DevMber","repository":"bowoheru37-crypto/DevMber","revision":"a2418bd908ed34911c767626053ece18255f750d","path":"integrations/android/DevMber","domain":"android-builder","role":"android-development-environment","access":"public","license":"LICENSE-present-review-scope"},
+    {"id":"mobiDev","repository":"bowoheru37-crypto/mobiDev","revision":"cd284cd444b9bd9e46637f2c794376540015498e","path":"integrations/legacy/mobiDev","domain":"legacy","role":"readme-only-placeholder","access":"public"},
+    {"id":"Gengine","repository":"bowoheru37-crypto/Gengine","revision":"fd51ba786a832580a2e1b3d19d1589cc5df217e4","path":"integrations/engines/Gengine","domain":"engine-reference","role":"minimal-license-and-readme-reference","access":"public","license":"LICENSE-present-review-scope"},
+    {"id":"LiteMber","repository":"bowoheru37-crypto/LiteMber","revision":"a5270c5b63e93c2ba5459ac17c333dd2342fe2aa","path":"integrations/engines/LiteMber","domain":"engine","role":"web-engine-and-editor","access":"public","licenseReview":"root-license-not-found"},
+    {"id":"T3d-Engine","repository":"bowoheru37-crypto/T3d-Engine","revision":"37b48d8de74da1cd49caae76c4bc3ec700831675","path":"integrations/android/T3d-Engine","domain":"3d-engine","role":"android-3d-engine","access":"public","licenseReview":"root-license-not-found"},
+    {"id":"SectIdle","repository":"bowoheru37-crypto/SectIdle","revision":"05dcaebd5c1bd7d5a1f6d3a5ad635768e35442fa","path":"integrations/games/SectIdle","domain":"game","role":"idle-game-reference","access":"public","license":"LICENSE-present-review-scope"},
+    {"id":"idleSect-Web","repository":"bowoheru37-crypto/idleSect-Web","revision":"950702bab9c9180a5404c116a51e6263652d684a","path":"integrations/legacy/idleSect-Web","domain":"legacy","role":"readme-only-placeholder","access":"public"},
+    {"id":"Saung-sholawat-Abah-Dahlan-","repository":"bowoheru37-crypto/Saung-sholawat-Abah-Dahlan-","revision":"b9cdfa72d6b4e88bb412618abfda226fd6fd753e","path":"integrations/private/Saung-sholawat-Abah-Dahlan-","domain":"separate-product","role":"private-sholawat-app","access":"private","licenseReview":"root-license-not-found"},
+    {"id":"pijatrefleksiza","repository":"bowoheru37-crypto/pijatrefleksiza","revision":"bae6d0647c31e64c17db58c1c55c6179714972d7","path":"integrations/private/pijatrefleksiza","domain":"separate-product","role":"private-booking-app","access":"private","securityHold":"tracked-root-.env-file-361-bytes-review-and-rotate-secrets-before-use","licenseReview":"root-license-not-found"}
   ],
-  "contract": {
-    "name": "GameProjectSpec",
-    "version": "to-be-defined-in-follow-up",
-    "seedPolicy": "explicit-seed-reproducible-otherwise-fresh",
-    "constraints": "hard-user-requirements-override-procedural-variation",
-    "adapters": ["web-canvas-webgl-webaudio", "android-kotlin-portable-c99"]
+  "integrationRules": {
+    "webGeneratorOwns": ["prompt-normalization","canonical-project-spec","generation-plan","web-runtime-adapter"],
+    "nativeEngineOwns": ["android-lifecycle","kotlin-runtime","portable-c99-core"],
+    "creativeStudiosOwn": ["specialized-editor-workflows","asset-authoring"],
+    "separateProductsRemainIsolated": ["sholawat-app","homecare-booking-app"],
+    "legacyRepositories": ["mobiDev","idleSect-Web"],
+    "securityQuarantine": ["asset-craft-studio","pijatrefleksiza"],
+    "noBlindCodeCopying": true,
+    "noAutomaticExecutionOfModelOutput": true
   },
   "releaseGates": [
-    "license-and-provenance-review",
-    "schema-validation-and-cross-engine-golden-tests",
-    "web-lint-typecheck-tests-production-build",
-    "android-jvm-tests-and-debug-release-build",
+    "root-and-component-license-review",
+    "tracked-env-secret-remediation",
+    "schema-and-cross-engine-golden-tests",
+    "web-lint-typecheck-unit-tests-production-build",
+    "android-jvm-and-gradle-builds",
     "portable-c99-gcc-clang-sanitizers",
-    "browser-runtime-smoke-and-memory-lifecycle",
-    "physical-device-performance-and-thermal-benchmark",
-    "security-and-dependency-audit"
+    "browser-runtime-and-mobile-webview-tests",
+    "physical-device-performance-thermal-memory-benchmark",
+    "dependency-supply-chain-security-audit"
   ]
 }
