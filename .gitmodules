@@ -5,3 +5,51 @@
 [submodule "integrations/prompt-prototype"]
 	path = integrations/prompt-prototype
 	url = https://github.com/bowoheru37-crypto/Mungil-engine-prompt-.git
+
+[submodule "integrations/studios/graphics-design-editor"]
+	path = integrations/studios/graphics-design-editor
+	url = https://github.com/bowoheru37-crypto/graphics-design-editor.git
+
+[submodule "integrations/studios/pocket-app-studio"]
+	path = integrations/studios/pocket-app-studio
+	url = https://github.com/bowoheru37-crypto/pocket-app-studio.git
+
+[submodule "integrations/quarantine/asset-craft-studio"]
+	path = integrations/quarantine/asset-craft-studio
+	url = https://github.com/bowoheru37-crypto/asset-craft-studio.git
+
+[submodule "integrations/android/DevMber"]
+	path = integrations/android/DevMber
+	url = https://github.com/bowoheru37-crypto/DevMber.git
+
+[submodule "integrations/android/T3d-Engine"]
+	path = integrations/android/T3d-Engine
+	url = https://github.com/bowoheru37-crypto/T3d-Engine.git
+
+[submodule "integrations/engines/Gengine"]
+	path = integrations/engines/Gengine
+	url = https://github.com/bowoheru37-crypto/Gengine.git
+
+[submodule "integrations/engines/LiteMber"]
+	path = integrations/engines/LiteMber
+	url = https://github.com/bowoheru37-crypto/LiteMber.git
+
+[submodule "integrations/games/SectIdle"]
+	path = integrations/games/SectIdle
+	url = https://github.com/bowoheru37-crypto/SectIdle.git
+
+[submodule "integrations/legacy/idleSect-Web"]
+	path = integrations/legacy/idleSect-Web
+	url = https://github.com/bowoheru37-crypto/idleSect-Web.git
+
+[submodule "integrations/legacy/mobiDev"]
+	path = integrations/legacy/mobiDev
+	url = https://github.com/bowoheru37-crypto/mobiDev.git
+
+[submodule "integrations/private/Saung-sholawat-Abah-Dahlan-"]
+	path = integrations/private/Saung-sholawat-Abah-Dahlan-
+	url = https://github.com/bowoheru37-crypto/Saung-sholawat-Abah-Dahlan-.git
+
+[submodule "integrations/private/pijatrefleksiza"]
+	path = integrations/private/pijatrefleksiza
+	url = https://github.com/bowoheru37-crypto/pijatrefleksiza.git
