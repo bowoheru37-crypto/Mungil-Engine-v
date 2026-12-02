@@ -12,7 +12,8 @@ This patch adds a deterministic world-recipe contract to the existing React/Vite
 ## Changes
 
 - Added `GeneratedWorldVariationSpec` to the canonical blueprint type.
-- Added a bounded, deterministic seeded world recipe: biome, map layout, tileset, terrain pattern, route pattern, 32–48 tile width, 20–32 tile height, dimension-aware tile size and three unique landmarks.
+- Added a bounded, deterministic seeded world recipe: biome, map layout, multiple tileset variants, terrain pattern, route pattern, 32–48 tile width, 20–32 tile height, dimension-aware tile size, three unique landmarks and a compact tile-row grid.
+- Tile rows include a wall boundary, floor, hazard/decor cells, spawn and goal markers, a solid-tile legend, and a guaranteed horizontal route corridor.
 - Explicit biome and layout phrases take precedence over seeded creative choices. Unspecified world attributes vary with the seed.
 - Integrated the world recipe into `generateCompleteGameBlueprint`.
 - Added role-level prompt exclusion checks. Explicit enemy exclusions remove enemy prefabs and enemy-defeated rules; explicit collectible exclusions remove pickup prefabs and shard-collection rules.
@@ -20,7 +21,7 @@ This patch adds a deterministic world-recipe contract to the existing React/Vite
 - Added negation-aware biome/layout extraction so a negative world phrase does not become a positive requirement.
 - Filtered excluded enemy/pickup roles from prefabs, matching gameplay rules and conflicting quest descriptions during initial generation and refinement.
 - Kept the world-recipe dimension and tile-size metadata synchronized when a refinement changes the requested render dimension.
-- Added tests for deterministic replay, different-seed variation, explicit biome/layout precedence, tile diversity, negative world phrases, 2D/2.5D contract preservation, and enemy/collectible exclusions, including refinement-time changes.
+- Added tests for deterministic replay, different-seed variation, explicit biome/layout precedence, tile diversity, tile-grid bounds/route corridor, negative world phrases, 2D/2.5D contract preservation, and enemy/collectible exclusions, including refinement-time changes.
 
 ## Important boundary
 
