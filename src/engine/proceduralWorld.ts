@@ -66,9 +66,17 @@ function isNegatedAt(text: string, index: number): boolean {
   return /\b(?:no|not|without|avoid|exclude|excluding|disable|disabled|bukan|tidak|tanpa|jangan|hindari)\b(?:\s+[\p{L}\p{N}_-]+){0,2}\s*$/iu.test(before);
 }
 
-function findPositiveMatch(q: string, pattern: RegExp): boolean {
-  const match = pattern.exec(q);
-  return Boolean(match && !isNegatedAt(q, match.index));
+function firstPositiveValue(q: string, matches: Array<[RegExp, string]>): string | undefined {
+  let firstIndex = Number.POSITIVE_INFINITY;
+  let value: string | undefined;
+  for (const [pattern, candidate] of matches) {
+    const match = pattern.exec(q);
+    if (match && match.index < firstIndex && !isNegatedAt(q, match.index)) {
+      firstIndex = match.index;
+      value = candidate;
+    }
+  }
+  return value;
 }
 
 function explicitBiome(prompt: string): string | undefined {
@@ -83,7 +91,7 @@ function explicitBiome(prompt: string): string | undefined {
     [/\b(city|urban|kota|metropolis)\b/, 'urban'],
     [/\b(cave|cavern|gua|underground)\b/, 'cavern']
   ];
-  return matches.find(([pattern]) => findPositiveMatch(q, pattern))?.[1];
+  return firstPositiveValue(q, matches);
 }
 
 function explicitLayout(prompt: string): string | undefined {
@@ -95,7 +103,7 @@ function explicitLayout(prompt: string): string | undefined {
     [/\b(metroidvania|loop|jalan memutar)\b/, 'loop-and-shortcuts'],
     [/\b(branching|multiple paths|banyak jalur)\b/, 'branching-path']
   ];
-  return matches.find(([pattern]) => findPositiveMatch(q, pattern))?.[1];
+  return firstPositiveValue(q, matches);
 }
 
 /**
