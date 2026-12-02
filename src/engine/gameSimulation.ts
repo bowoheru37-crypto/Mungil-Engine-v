@@ -378,9 +378,11 @@ export const GameSimulation = {
     rawInput: SimInput,
     rawDt: number,
     cfg: SimConfig,
-    aiMode: AiPlayMode = 'off'
+    aiMode: AiPlayMode = 'off',
+    outEvents?: SimEvent[]
   ): SimEvent[] {
-    const events: SimEvent[] = [];
+    const events = outEvents ?? [];
+    events.length = 0;
     if (world.status !== 'playing') return events;
     const dt = fastClampDt(rawDt);
     if (world.hitstopTimer > 0) {
