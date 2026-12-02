@@ -16,6 +16,17 @@ const EngineShellRouter: React.FC = () => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    const maxImportBytes = 512 * 1024;
+    if (file.size <= 0 || file.size > maxImportBytes) {
+      showBanner(file.size > maxImportBytes
+        ? 'Import rejected: JSON file exceeds the 512 KB mobile safety limit.'
+        : 'Import rejected: file is empty.');
+      return;
+    }
+    if (file.type && file.type !== 'application/json' && !/\\.json$/i.test(file.name)) {
+      showBanner('Import rejected: select a JSON save file.');
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       const text = typeof reader.result === 'string' ? reader.result : '';
