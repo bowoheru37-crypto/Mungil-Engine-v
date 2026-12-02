@@ -1070,13 +1070,7 @@ export const EngineStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
     assetManagerRef.current.loadLevelBundle(d.level);
     const restored = GameSimulation.restoreWorldFromSave(d, stateRef.current.customCharacter);
     activeWorldRef.current = restored;
-    const validStyles: ArtStyleId[] = [
-      'pixel', 'anime', 'cartoon', 'minimal', 'retro', 'cyberpunk',
-      'lowpoly', 'watercolor', 'chibi', 'isometric', 'silhouette', 'voxel'
-    ];
-    const nextStyle: ArtStyleId = validStyles.includes(d.styleId as ArtStyleId)
-      ? (d.styleId as ArtStyleId)
-      : 'pixel';
+    const nextStyle = StorageRepository.normalizeStyleId(d.styleId);
 
     setState((prev) => ({
       ...prev,
@@ -1121,7 +1115,7 @@ export const EngineStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
         score: parsed.data.score,
         kills: parsed.data.kills,
         potions: parsed.data.potions,
-        styleId: parsed.data.styleId,
+        styleId: StorageRepository.normalizeStyleId(parsed.data.styleId),
         worldState: parsed.data.worldState
       });
       const [saved] = StorageRepository.saveSlotLocal('1', imported);
