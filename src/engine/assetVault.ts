@@ -217,7 +217,10 @@ export function quarantineValidateAssetImport(input: QuarantineCheckInput): Quar
     .trim()
     .slice(0, 64) || 'asset';
 
-  const maxBytes = Math.max(1024, input.maxBytes ?? DEFAULT_MAX_IMPORT_BYTES);
+  const requestedMax = typeof input.maxBytes === 'number' && Number.isFinite(input.maxBytes)
+    ? input.maxBytes
+    : DEFAULT_MAX_IMPORT_BYTES;
+  const maxBytes = Math.max(1024, requestedMax);
   const rawText = typeof input.rawText === 'string' ? input.rawText : '';
   const byteLength = new TextEncoder().encode(rawText).length;
 
@@ -327,7 +330,7 @@ export class AssetVaultStore {
   private idbPromise: Promise<IDBDatabase | null> | null = null;
 
   constructor(maxBytes = 2 * 1024 * 1024, dbName = 'mungil_asset_vault_v1') {
-    this.maxBytes = Math.max(4096, maxBytes);
+    this.maxBytes = Number.isFinite(maxBytes) ? Math.max(4096, Math.floor(maxBytes)) : 2 * 1024 * 1024;
     this.dbName = dbName;
   }
 
@@ -427,10 +430,49 @@ export class AssetVaultStore {
     });
   }
 
+  private async readFromIdb(key: string): Promise<VaultEntry | null> {
+    const db = await this.openIdb();
+    if (!db) return null;
+    return new Promise<VaultEntry | null>((resolve) => {
+      try {
+        const tx = db.transaction(this.storeName, 'readonly');
+        const request = tx.objectStore(this.storeName).get(key);
+        request.onsuccess = () => {
+          const value = request.result as VaultEntry | undefined;
+          resolve(value && typeof value === 'object' ? value : null);
+        };
+        request.onerror = () => resolve(null);
+        tx.onabort = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
+  private async clearIdb(): Promise<void> {
+    const db = await this.openIdb();
+    if (!db) return;
+    await new Promise<void>((resolve) => {
+      try {
+        const tx = db.transaction(this.storeName, 'readwrite');
+        tx.objectStore(this.storeName).clear();
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+  }
+
   async putValidated(
     key: string,
     input: QuarantineCheckInput
   ): Promise<{ ok: boolean; evicted: number; check: QuarantineCheckResult }> {
+    if (typeof key !== 'string' || key.length === 0 || key.length > 256) {
+      const check = quarantineValidateAssetImport({ ...input, maxBytes: 0 });
+      return { ok: false, evicted: 0, check: { ...check, accepted: false, reason: 'Invalid asset key (expected 1–256 characters).' } };
+    }
     const check = quarantineValidateAssetImport({ ...input, maxBytes: Math.min(this.maxBytes, input.maxBytes ?? this.maxBytes) });
     if (!check.accepted) {
       return { ok: false, evicted: 0, check };
@@ -458,6 +500,49 @@ export class AssetVaultStore {
     return found;
   }
 
+  /**
+   * Async persistent lookup. Synchronous get() remains memory-only for
+   * existing callers; callers that need data after reload should use getAsync().
+   */
+  async getAsync(key: string): Promise<VaultEntry | null> {
+    if (typeof key !== 'string' || key.length === 0 || key.length > 256) return null;
+    const cached = this.get(key);
+    if (cached) return cached;
+
+    const stored = await this.readFromIdb(key);
+    if (!stored || stored.key !== key || typeof stored.payload !== 'string' ||
+        !['project_json', 'sprite_grid', 'audio_spec', 'save_slot', 'mesh_gltf'].includes(stored.kind) ||
+        typeof stored.bytes !== 'number' ||
+        !Number.isFinite(stored.bytes) || stored.bytes < 1 ||
+        stored.bytes > this.maxBytes) {
+      if (stored) await this.deleteFromIdb(key);
+      return null;
+    }
+
+    const check = quarantineValidateAssetImport({
+      name: stored.name,
+      kind: stored.kind as AssetVaultKind,
+      rawText: stored.payload,
+      maxBytes: this.maxBytes
+    });
+    if (!check.accepted || check.byteLength !== stored.bytes || check.checksum !== stored.checksum) {
+      await this.deleteFromIdb(key);
+      return null;
+    }
+
+    this.evictUntilFits(stored.bytes);
+    stored.lastAccessMs = this.nextTickMs();
+    this.mem.set(key, stored);
+    await this.writeToIdb(stored);
+    return stored;
+  }
+
+  /** Clears memory and persisted records without changing the legacy void API. */
+  async clearAsync(): Promise<void> {
+    this.mem.clear();
+    await this.clearIdb();
+  }
+
   stats(): { entries: number; usedBytes: number; maxBytes: number; keys: string[] } {
     return {
       entries: this.mem.size,
@@ -468,7 +553,7 @@ export class AssetVaultStore {
   }
 
   clear(): void {
-    this.mem.clear();
+    void this.clearAsync();
   }
 }
 

@@ -11,6 +11,31 @@ export interface LevelTrackConfig {
   perc: number[];
 }
 
+export function sanitizeGeneratedTrackSpec(spec: GeneratedTrackSpec): LevelTrackConfig | null {
+  if (!spec || typeof spec !== 'object') return null;
+  const validNotes = (values: unknown): values is number[] =>
+    Array.isArray(values) && values.length > 0 && values.length <= 64 &&
+    values.every((value) => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 20000);
+  const validPerc = (values: unknown): values is number[] =>
+    Array.isArray(values) && values.length > 0 && values.length <= 64 &&
+    values.every((value) => Number.isInteger(value) && value >= 0 && value <= 2);
+  if (!Number.isFinite(spec.bpm) || spec.bpm < 40 || spec.bpm > 240 ||
+      !validNotes(spec.leadNotes) || !validNotes(spec.bassNotes) || !validPerc(spec.percHits)) {
+    return null;
+  }
+  const scale = typeof spec.scale === 'string' ? spec.scale : '';
+  return {
+    level: 1,
+    title: typeof spec.title === 'string' ? spec.title.slice(0, 80) : 'Custom Track',
+    bpm: spec.bpm,
+    leadWave: scale === 'phrygian' ? 'sawtooth' : scale === 'dorian' ? 'square' : 'triangle',
+    bassWave: 'triangle',
+    lead: spec.leadNotes.slice(),
+    bass: spec.bassNotes.slice(),
+    perc: spec.percHits.slice()
+  };
+}
+
 export const LEVEL_TRACKS: Record<number, LevelTrackConfig> = {
   1: {
     level: 1,
@@ -59,6 +84,8 @@ class SoundEngineService {
   private bgmTimer: number | null = null;
   private bgmStep = 0;
   private lastUiHoverMs = 0;
+  private readonly pendingSfxTimers = new Set<number>();
+  private static readonly MAX_PENDING_SFX_TIMERS = 64;
 
   readonly LEVEL_TRACKS = LEVEL_TRACKS;
 
@@ -67,7 +94,13 @@ class SoundEngineService {
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return null;
-      this.ctx = new AudioCtx();
+      try {
+        this.ctx = new AudioCtx();
+      } catch {
+        this.ctx = null;
+        this.outBus = null;
+        return null;
+      }
       try {
         const dry = this.ctx.createGain();
         dry.gain.value = 1.0;
@@ -89,7 +122,11 @@ class SoundEngineService {
       }
     }
     if (this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
+      try {
+        void this.ctx.resume().catch(() => {});
+      } catch {
+        // Embedded browsers may reject resume synchronously before a user gesture.
+      }
     }
     return this.ctx;
   }
@@ -100,7 +137,10 @@ class SoundEngineService {
 
   setMuted(value: boolean): void {
     this.muted = value;
-    if (value) this.stopTracker();
+    if (value) {
+      this.stopTracker();
+      this.clearPendingSfx();
+    }
   }
 
   isMuted(): boolean {
@@ -119,7 +159,7 @@ class SoundEngineService {
     if (typeof opts.sfxVolume === 'number' && Number.isFinite(opts.sfxVolume)) {
       this.sfxVolume = Math.min(1, Math.max(0, opts.sfxVolume));
     }
-    if (opts.preferredWave) {
+    if (opts.preferredWave && ['sine', 'square', 'sawtooth', 'triangle'].includes(opts.preferredWave)) {
       this.preferredWave = opts.preferredWave;
     }
   }
@@ -127,6 +167,7 @@ class SoundEngineService {
   suspend(): void {
     this.suspended = true;
     this.stopTracker();
+    this.clearPendingSfx();
     if (this.ctx?.state === 'running') {
       void this.ctx.suspend().catch(() => {});
     }
@@ -139,12 +180,14 @@ class SoundEngineService {
 
   speakText(text: string, langCode = 'id', pitch = 1, rate = 1): void {
     if (this.muted || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (typeof text !== 'string' || text.length === 0) return;
     try {
       window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.lang = langCode === 'id' ? 'id-ID' : langCode;
-      utter.pitch = Math.min(1.6, Math.max(0.6, pitch));
-      utter.rate = Math.min(1.6, Math.max(0.6, rate));
+      const utter = new SpeechSynthesisUtterance(text.slice(0, 500));
+      const safeLang = typeof langCode === 'string' && /^[a-z]{2}(-[A-Z]{2})?$/.test(langCode) ? langCode : 'id';
+      utter.lang = safeLang === 'id' ? 'id-ID' : safeLang;
+      utter.pitch = Number.isFinite(pitch) ? Math.min(1.6, Math.max(0.6, pitch)) : 1;
+      utter.rate = Number.isFinite(rate) ? Math.min(1.6, Math.max(0.6, rate)) : 1;
       window.speechSynthesis.speak(utter);
     } catch {
       // Speech synthesis optional on restricted browsers
@@ -163,17 +206,10 @@ class SoundEngineService {
   }
 
   playCustomTrack(spec: GeneratedTrackSpec): void {
+    const safeTrack = sanitizeGeneratedTrackSpec(spec);
+    if (!safeTrack) return;
     this.stopTracker();
-    this.customTrack = {
-      level: 1,
-      title: spec.title,
-      bpm: spec.bpm,
-      leadWave: spec.scale === 'phrygian' ? 'sawtooth' : spec.scale === 'dorian' ? 'square' : 'triangle',
-      bassWave: 'triangle',
-      lead: spec.leadNotes,
-      bass: spec.bassNotes,
-      perc: spec.percHits
-    };
+    this.customTrack = safeTrack;
     if (!this.muted && this.bgmEnabled && !this.suspended) {
       this.launchTrackerLoop();
     }
@@ -184,6 +220,23 @@ class SoundEngineService {
       window.clearTimeout(this.bgmTimer);
       this.bgmTimer = null;
     }
+  }
+
+  private scheduleSfx(callback: () => void, delayMs: number): void {
+    if (typeof window === 'undefined' || this.muted || this.suspended ||
+        this.pendingSfxTimers.size >= SoundEngineService.MAX_PENDING_SFX_TIMERS) return;
+    const timer = window.setTimeout(() => {
+      this.pendingSfxTimers.delete(timer);
+      if (!this.muted && !this.suspended) callback();
+    }, Math.max(0, Math.min(1000, delayMs)));
+    this.pendingSfxTimers.add(timer);
+  }
+
+  private clearPendingSfx(): void {
+    if (typeof window !== 'undefined') {
+      this.pendingSfxTimers.forEach((timer) => window.clearTimeout(timer));
+    }
+    this.pendingSfxTimers.clear();
   }
 
   private launchTrackerLoop(): void {
@@ -235,17 +288,15 @@ class SoundEngineService {
   }
 
   playCustomSfx(spec: GeneratedSfxSpec): void {
-    if (this.muted || this.suspended) return;
+    if (this.muted || this.suspended || !spec || typeof spec !== 'object') return;
     const wave = (['sine', 'square', 'sawtooth', 'triangle'].includes(spec.wave)
       ? spec.wave
       : 'triangle') as OscillatorType;
-    this.playTone(
-      Math.max(40, spec.freqStart),
-      Math.max(35, spec.freqEnd),
-      Math.min(0.5, Math.max(0.03, spec.durationSec)),
-      wave,
-      Math.min(0.35, Math.max(0.05, spec.volume))
-    );
+    const start = Number.isFinite(spec.freqStart) ? Math.min(12000, Math.max(40, spec.freqStart)) : 440;
+    const end = Number.isFinite(spec.freqEnd) ? Math.min(12000, Math.max(35, spec.freqEnd)) : 220;
+    const duration = Number.isFinite(spec.durationSec) ? Math.min(0.5, Math.max(0.03, spec.durationSec)) : 0.1;
+    const volume = Number.isFinite(spec.volume) ? Math.min(0.35, Math.max(0.05, spec.volume)) : 0.1;
+    this.playTone(start, end, duration, wave, volume);
   }
 
   playSfx(kind: string, panOffsetX = 0): void {
@@ -259,9 +310,10 @@ class SoundEngineService {
     if (!isUi && kind !== 'footstep') {
       this.duckUntilMs = nowMs + 240;
     }
+    const safePanOffset = Number.isFinite(panOffsetX) ? Math.max(-4800, Math.min(4800, panOffsetX)) : 0;
     const jitter = isUi ? 1 : 0.92 + Math.random() * 0.16;
-    const atten = isUi ? 1 : Math.max(0.35, 1 - Math.min(1, Math.abs(panOffsetX) / 480) * 0.55);
-    const pan = isUi ? 0 : Math.min(0.8, Math.max(-0.8, panOffsetX / 360));
+    const atten = isUi ? 1 : Math.max(0.35, 1 - Math.min(1, Math.abs(safePanOffset) / 480) * 0.55);
+    const pan = isUi ? 0 : Math.min(0.8, Math.max(-0.8, safePanOffset / 360));
 
     switch (kind) {
       case 'footstep':
@@ -287,7 +339,7 @@ class SoundEngineService {
         break;
       case 'potion':
         this.playTone(440, 880, 0.14, 'sine', 0.18);
-        window.setTimeout(() => this.playTone(660, 1180, 0.13, 'triangle', 0.14), 50);
+        this.scheduleSfx(() => this.playTone(660, 1180, 0.13, 'triangle', 0.14), 50);
         break;
       case 'coin':
         this.playTone(680 * jitter, 1020 * jitter, 0.1, 'sine', 0.18 * atten, pan);
@@ -309,22 +361,22 @@ class SoundEngineService {
         break;
       case 'boss_phase':
         this.playTone(130, 260, 0.24, 'sawtooth', 0.22);
-        window.setTimeout(() => this.playTone(196, 392, 0.2, 'square', 0.14), 70);
+        this.scheduleSfx(() => this.playTone(196, 392, 0.2, 'square', 0.14), 70);
         break;
       case 'level_clear':
         this.playTone(392, 523.25, 0.13, 'triangle', 0.2);
-        window.setTimeout(() => this.playTone(523.25, 659.25, 0.15, 'triangle', 0.2), 90);
-        window.setTimeout(() => this.playTone(659.25, 783.99, 0.2, 'triangle', 0.22), 180);
+        this.scheduleSfx(() => this.playTone(523.25, 659.25, 0.15, 'triangle', 0.2), 90);
+        this.scheduleSfx(() => this.playTone(659.25, 783.99, 0.2, 'triangle', 0.22), 180);
         break;
       case 'victory':
         this.playTone(523.25, 587.33, 0.13, 'triangle', 0.22);
-        window.setTimeout(() => this.playTone(659.25, 783.99, 0.14, 'triangle', 0.22), 100);
-        window.setTimeout(() => this.playTone(783.99, 1046.5, 0.26, 'triangle', 0.24), 200);
+        this.scheduleSfx(() => this.playTone(659.25, 783.99, 0.14, 'triangle', 0.22), 100);
+        this.scheduleSfx(() => this.playTone(783.99, 1046.5, 0.26, 'triangle', 0.24), 200);
         break;
       case 'gameover':
         this.playTone(293.66, 220, 0.16, 'sawtooth', 0.2);
-        window.setTimeout(() => this.playTone(220, 146.83, 0.2, 'sawtooth', 0.2), 130);
-        window.setTimeout(() => this.playTone(146.83, 88, 0.28, 'triangle', 0.18), 260);
+        this.scheduleSfx(() => this.playTone(220, 146.83, 0.2, 'sawtooth', 0.2), 130);
+        this.scheduleSfx(() => this.playTone(146.83, 88, 0.28, 'triangle', 0.18), 260);
         break;
       case 'ui_tab':
         this.playTone(480, 680, 0.05, 'triangle', 0.11);
