@@ -500,6 +500,27 @@ export const MeshAndBlueprintGenerators = {
       ruleVariants
     ).map((rule, index) => ({ id: `bp_${index + 1}`, ...rule, enabled: true }));
 
+    // Lightweight selectors let downstream scene, atlas, audio and HUD systems
+    // resolve distinct content without embedding large assets in the blueprint.
+    const mapLayoutId = pickSeeded(createBlueprintRng(seed, 'map-layout'), [
+      'sunken_causeway', 'floating_islands', 'lantern_village', 'broken_citadel', 'storm_harbor'
+    ]);
+    const tileSetId = pickSeeded(createBlueprintRng(seed, 'tile-set'), [
+      'moss_stone_16px', 'dawn_wood_16px', 'storm_iron_16px', 'moon_sand_16px', 'neon_circuit_16px'
+    ]);
+    const musicMoodId = pickSeeded(createBlueprintRng(seed, 'music-mood'), [
+      'ambient_dawn', 'percussive_chase', 'mystic_strings', 'retro_arcade', 'minimal_tension'
+    ]);
+    const hudPresetId = pickSeeded(createBlueprintRng(seed, 'hud-preset'), [
+      'compact_edge', 'diegetic_minimal', 'arcade_scorebar', 'radial_mobile', 'story_dialogue'
+    ]);
+    const controlPresetId = pickSeeded(createBlueprintRng(seed, 'control-preset'), [
+      'left_stick_action', 'tap_swipe', 'twin_stick_compact', 'single_button_context', 'racing_steer'
+    ]);
+    const mechanicProfileId = pickSeeded(createBlueprintRng(seed, 'mechanic-profile'), [
+      'momentum_platforming', 'parry_counter', 'route_exploration', 'resource_risk_reward', 'timed_combo'
+    ]);
+
     return {
       seed,
       title: prompt.trim() || 'Mungil Quest Forge',
@@ -519,6 +540,12 @@ export const MeshAndBlueprintGenerators = {
       prefabs,
       levelQuests,
       rules,
+      mapLayoutId,
+      tileSetId,
+      musicMoodId,
+      hudPresetId,
+      controlPresetId,
+      mechanicProfileId,
       budgetReport: {
         targetFps: 30,
         drawCallsEst: enginePattern === 'renpy' || enginePattern === 'love2d' ? 14 : 18,
