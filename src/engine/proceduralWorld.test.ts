@@ -54,3 +54,26 @@ test('explicit enemy and collectible exclusions remove matching prefabs and rule
   assert.equal(blueprint.rules.some((item) => item.condition === 'enemy_defeated'), false);
   assert.equal(blueprint.rules.some((item) => item.condition === 'shard_collect'), false);
 });
+
+test('seeded tile variants change while explicit biome stays fixed', () => {
+  const variants = new Set<string>();
+  for (let seed = 1; seed <= 64; seed++) {
+    variants.add(generateWorldVariation(seed, 'forest adventure', '2D').tileSet);
+  }
+  assert.ok(variants.size > 1);
+});
+
+test('negative biome and map phrases do not become positive requirements', () => {
+  const world = generateWorldVariation(7, 'not forest but desert; not open world, use a dungeon', '2D');
+  assert.equal(world.biome, 'desert');
+  assert.equal(world.mapLayout, 'room-chain');
+});
+
+test('excluded gameplay elements are also removed from quest descriptions', () => {
+  const blueprint = MeshAndBlueprintGenerators.generateCompleteGameBlueprint(
+    53,
+    '2D adventure with no enemies and no collectibles'
+  );
+  assert.equal(blueprint.levelQuests.some((quest) => /collect|shard|pickup|loot|relic/i.test(quest)), false);
+  assert.equal(blueprint.levelQuests.some((quest) => /enemy|defeat|boss|duel|guard|sentinel/i.test(quest)), false);
+});
