@@ -83,6 +83,16 @@ Change: the mesh generator now emits a self-contained glTF 2.0 JSON asset with e
 
 Boundary: this fixes the mesh file structure only. It does not implement a complete real-time 3D renderer, skeletal animation, texture pipeline, or production GLB export.
 
+### Audio and capture lifecycle
+
+Findings: short-lived oscillator/gain/panner nodes were not explicitly disconnected after playback; the AudioContext remained running after the page moved to the background; MediaRecorder capture streams were not guaranteed to stop on unmount; photo capture used a large base64 data URL.
+
+Changes:
+- Oscillator end events disconnect oscillator, gain and optional panner nodes.
+- Background visibility suspends the AudioContext; foreground playback resumes it only when a sound is requested.
+- MediaRecorder tracks and timers are stopped on completion or component unmount.
+- Photo capture uses Blob-backed object URLs and revokes them when replaced or unmounted.
+
 ### Bootstrap safety
 
 The React entry point now handles a missing root node with a visible fallback rather than relying on a non-null assertion.
@@ -92,7 +102,7 @@ The React entry point now handles a missing root node with a visible fallback ra
 - Same prompt -> distinct default seeds and different procedural blueprints.
 - Explicit 2D / 2.5D / 3D and negative camera/style/weather/physics terms are parsed without turning exclusions into positive requirements.
 - Generated glTF 2.0 includes a valid embedded buffer, buffer views, accessors and indexed triangle primitive.
-- Save version 7.1 checksum covers the full payload; valid 7.0 saves migrate; quota failure is surfaced.
+- Save version 7.1 checksum covers the full payload; valid 7.0 saves migrate; quota failure, mismatched slot IDs and oversized payloads are rejected.
 - Explicit seed -> deterministic blueprint, character, track and SFX replay.
 - Movement inputs reject NaN/Infinity and clamp to the unit interval.
 - Attack/dash accept only actual booleans.
@@ -113,7 +123,7 @@ The new branch has not yet been reported as CI-green at the time this audit was 
 
 - Run browser interaction tests and inspect console/network errors.
 - Verify the PWA install/update/offline path with a real browser.
-- Test repeated import/export, project switching, background/foreground and tab switching while recording memory.
+- Test repeated import/export, project switching, background/foreground, MediaRecorder interruption and tab switching while recording memory.
 - Profile both WebView host and renderer process; dumpsys meminfo on the host alone is insufficient for WebView memory diagnosis.
 - Test on physical itel A70 for sustained frame pacing, memory pressure, battery and thermal behavior.
 - Review WebSocket authentication, room ownership, reset authorization, rate limits, and denial-of-service protections before public multiplayer deployment.
