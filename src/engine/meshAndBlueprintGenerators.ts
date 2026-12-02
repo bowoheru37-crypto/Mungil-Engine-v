@@ -56,6 +56,25 @@ export function detectEnginePatternFromPrompt(
   return 'godot';
 }
 
+const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function encodeBase64(bytes: Uint8Array): string {
+  let output = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const a = bytes[i];
+    const hasB = i + 1 < bytes.length;
+    const hasC = i + 2 < bytes.length;
+    const b = hasB ? bytes[i + 1] : 0;
+    const c = hasC ? bytes[i + 2] : 0;
+    const triple = (a << 16) | (b << 8) | c;
+    output += BASE64_ALPHABET[(triple >> 18) & 63];
+    output += BASE64_ALPHABET[(triple >> 12) & 63];
+    output += hasB ? BASE64_ALPHABET[(triple >> 6) & 63] : '=';
+    output += hasC ? BASE64_ALPHABET[triple & 63] : '=';
+  }
+  return output;
+}
+
 export const MeshAndBlueprintGenerators = {
   detectEnginePatternFromPrompt,
 
@@ -120,13 +139,75 @@ export const MeshAndBlueprintGenerators = {
     vertices.forEach((v) => lines.push(`v ${v.x.toFixed(3)} ${v.y.toFixed(3)} ${v.z.toFixed(3)}`));
     triangles.forEach((t) => lines.push(`f ${t.a + 1} ${t.b + 1} ${t.c + 1}`));
 
+    // Build a valid self-contained glTF 2.0 mesh (POSITION accessor + triangle indices).
+    const positions = new Float32Array(vertices.length * 3);
+    let minX = Number.POSITIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let minZ = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
+    let maxZ = Number.NEGATIVE_INFINITY;
+    for (let i = 0; i < vertices.length; i++) {
+      const vertex = vertices[i];
+      const offset = i * 3;
+      positions[offset] = vertex.x;
+      positions[offset + 1] = vertex.y;
+      positions[offset + 2] = vertex.z;
+      minX = Math.min(minX, vertex.x);
+      minY = Math.min(minY, vertex.y);
+      minZ = Math.min(minZ, vertex.z);
+      maxX = Math.max(maxX, vertex.x);
+      maxY = Math.max(maxY, vertex.y);
+      maxZ = Math.max(maxZ, vertex.z);
+    }
+    const indices = new Uint16Array(triangles.length * 3);
+    for (let i = 0; i < triangles.length; i++) {
+      indices[i * 3] = triangles[i].a;
+      indices[i * 3 + 1] = triangles[i].b;
+      indices[i * 3 + 2] = triangles[i].c;
+    }
+    const positionBytes = new Uint8Array(positions.buffer);
+    const indexBytes = new Uint8Array(indices.buffer);
+    const geometryBytes = new Uint8Array(positionBytes.byteLength + indexBytes.byteLength);
+    geometryBytes.set(positionBytes, 0);
+    geometryBytes.set(indexBytes, positionBytes.byteLength);
+
     const gltfJson = JSON.stringify(
       {
         asset: { version: '2.0', generator: 'Mungil-Engine-V7' },
         scene: 0,
         scenes: [{ nodes: [0] }],
-        nodes: [{ mesh: 0, name: prompt.slice(0, 24) }],
-        meshes: [{ name: category, primitives: [{ mode: 4, triCount: triangles.length }] }]
+        nodes: [{ mesh: 0, name: prompt.slice(0, 24) || 'Mungil Procedural Mesh' }],
+        meshes: [{
+          name: category,
+          primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0, mode: 4 }]
+        }],
+        materials: [{
+          name: 'Mungil Procedural Material',
+          pbrMetallicRoughness: {
+            baseColorFactor: [0.2, 0.65, 0.85, 1],
+            metallicFactor: 0,
+            roughnessFactor: 0.8
+          }
+        }],
+        buffers: [{
+          byteLength: geometryBytes.byteLength,
+          uri: `data:application/octet-stream;base64,${encodeBase64(geometryBytes)}`
+        }],
+        bufferViews: [
+          { buffer: 0, byteOffset: 0, byteLength: positionBytes.byteLength, target: 34962 },
+          { buffer: 0, byteOffset: positionBytes.byteLength, byteLength: indexBytes.byteLength, target: 34963 }
+        ],
+        accessors: [
+          {
+            bufferView: 0, byteOffset: 0, componentType: 5126, count: vertices.length,
+            type: 'VEC3', min: [minX, minY, minZ], max: [maxX, maxY, maxZ]
+          },
+          {
+            bufferView: 1, byteOffset: 0, componentType: 5123, count: indices.length,
+            type: 'SCALAR', min: [0], max: [Math.max(0, vertices.length - 1)]
+          }
+        ]
       },
       null,
       2
