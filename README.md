@@ -25,10 +25,10 @@ The production GPU renderer, IndexedDB-backed project storage, and explicit proj
 
 ## RUN47 reliability and variation update
 
-- Repeated identical prompts receive fresh session-unique procedural seeds by default; pass an explicit seed to AiMcpAgent.runMultiAgentGameForge when exact replay is required.
-- Save JSON imports are rejected above 512 KiB before FileReader allocation.
-- Static PWA assets use cache-first retrieval after the first successful fetch to avoid unnecessary network wakeups; cache admission and trimming remain bounded.
+- Repeated identical prompts receive fresh session-unique procedural seeds by default; pass an explicit seed to AiMcpAgent.runMultiAgentGameForge when exact replay is required. Common English/Indonesian negation and explicit 2D / 2.5D / 3D dimension selection are recognized in the bounded blueprint keyword extractor.
+- Save JSON imports are rejected above 512 KiB before FileReader allocation. New save version 7.1 checksums cover the complete canonical payload; valid 7.0 saves are migrated and storage failures are reported.
+- Static PWA assets use cache-first retrieval after the first successful fetch to avoid unnecessary network wakeups; cache admission and trimming remain bounded. Idle game screens poll at 10 Hz, hidden documents back off, and fixed-step input/event buffers are reused.
 - Multiplayer WebSocket ingress is bounded by a 4 KiB frame limit, same-origin/explicit production Origin allowlist, 64 connections, 16 active rooms, a per-connection token bucket, a 30-second heartbeat, and a 128 KiB outbound backpressure threshold.
-- The bootstrap now handles a missing root element without a null assertion.
+- The bootstrap now handles a missing root element without a null assertion. Procedural mesh exports now include embedded glTF 2.0 buffers/accessors instead of placeholder metadata.
 
 These are code-level safeguards, not evidence of physical-device thermal, memory, or ANR measurements. The server still has no user authentication; room codes are coordination identifiers, not secrets. Configure ALLOWED_WS_ORIGINS as a comma-separated list of exact production origins when deploying behind a proxy.
