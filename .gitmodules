@@ -1,0 +1,7 @@
+[submodule "integrations/android-native"]
+	path = integrations/android-native
+	url = https://github.com/bowoheru37-crypto/MungilEngine.git
+
+[submodule "integrations/prompt-prototype"]
+	path = integrations/prompt-prototype
+	url = https://github.com/bowoheru37-crypto/Mungil-engine-prompt-.git
