@@ -49,6 +49,7 @@ test('explicit 2.5D and 3D dimensions are not confused', () => {
   assert.equal(threeD.renderMode, '3D-Stack');
   assert.equal(threeD.hybridMode, 'real_3d_lowpoly');
   assert.equal(contrast.renderMode, '2D');
+  assert.equal(contrast.perspective, '2d_side_h');
   assert.notEqual(contrast.hybridMode, 'real_3d_lowpoly');
 });
 
