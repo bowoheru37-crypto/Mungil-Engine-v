@@ -215,10 +215,6 @@ export const SceneHierarchy = {
       value !== undefined && Number.isFinite(value) ? value : fallback;
     const clamp = (value: number, min: number, max: number): number =>
       Math.min(max, Math.max(min, value));
-    // Scene transforms are world-space data, not viewport coordinates. Keep
-    // descendants free to move off-canvas while bounding pathological values.
-    const boundedWorld = (value: number, fallback: number): number =>
-      Number.isFinite(value) ? Math.min(1_000_000, Math.max(-1_000_000, value)) : fallback;
 
     const root: SceneEntityNode = {
       ...target,
@@ -262,11 +258,11 @@ export const SceneHierarchy = {
 
         const next: SceneEntityNode = {
           ...child,
-          x: boundedWorld(parent.x + scaledX * cosA - scaledY * sinA, parent.x),
-          y: boundedWorld(parent.y + scaledX * sinA + scaledY * cosA, parent.y),
+          x: clamp(parent.x + scaledX * cosA - scaledY * sinA, 10, 350),
+          y: clamp(parent.y + scaledX * sinA + scaledY * cosA, 10, 230),
           scaleX: clamp(localScaleX * parent.scaleX, 0.01, 100),
           scaleY: clamp(localScaleY * parent.scaleY, 0.01, 100),
-          rotationDeg: boundedWorld(localRotation + parent.rotationDeg, parent.rotationDeg)
+          rotationDeg: localRotation + parent.rotationDeg
         };
         updates.set(child.id, next);
         propagate(next);
