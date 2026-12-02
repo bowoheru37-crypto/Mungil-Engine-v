@@ -518,8 +518,13 @@ export const EngineStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
       worldState: ws
     });
     const res = StorageRepository.saveSlotLocal(slotId, payload);
+    if (!res[0]) {
+      setState((prev) => ({ ...prev, statusBanner: 'Save failed: storage quota or browser permission limit reached.' }));
+      return res;
+    }
     setState((prev) => ({
       ...prev,
+      statusBanner: 'Progress saved.',
       saveSummaries: StorageRepository.listSaveSummaries(),
       latestSave: StorageRepository.getLatestSaveSlot()
     }));
