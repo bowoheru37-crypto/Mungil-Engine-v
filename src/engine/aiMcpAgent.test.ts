@@ -7,7 +7,9 @@ test('default forge seeds differ for repeated identical prompts', () => {
   const second = AiMcpAgent.runMultiAgentGameForge('A small pixel platform game with a forest map');
 
   assert.notEqual(first.seed, second.seed);
-  assert.notDeepEqual(first.blueprint, second.blueprint);
+  assert.notDeepEqual(first.character.spriteGrid, second.character.spriteGrid);
+  assert.notDeepEqual(first.track.leadNotes, second.track.leadNotes);
+  assert.notEqual(first.sfx.freqStart, second.sfx.freqStart);
 });
 
 test('explicit forge seeds are reproducible', () => {
