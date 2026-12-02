@@ -21,7 +21,7 @@ The current Forge is an offline rules pipeline with seeded procedural generation
 
 ## RUN48 seeded world variation
 
-The feature branch `feature/run48-seeded-world-variation` adds a deterministic world-recipe contract to generated blueprints: biome, map layout, tileset, terrain pattern, route pattern, bounded map dimensions and unique landmarks. Explicit biome/layout requirements take priority over seeded variation. Enemy and collectible exclusions are also applied to blueprint prefabs and matching gameplay rules.
+The feature branch `feature/run48-seeded-world-variation` adds a deterministic world-recipe contract to generated blueprints: biome, map layout, tileset, terrain pattern, route pattern, bounded map dimensions, unique landmarks and a compact tile-row grid with a guaranteed spawn-to-goal corridor. Explicit biome/layout requirements take priority over seeded variation. Enemy and collectible exclusions are also applied to blueprint prefabs and matching gameplay rules.
 
 This is blueprint-level generation only. A world-to-runtime adapter, complete playable tile/terrain assembly, browser end-to-end validation and physical low-end-device profiling remain separate release gates. See `docs/RUN48_SEEDED_WORLD_VARIATION.md`.
 
