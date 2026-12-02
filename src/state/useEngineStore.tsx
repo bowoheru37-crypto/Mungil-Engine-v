@@ -1102,7 +1102,13 @@ export const EngineStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
     }
     try {
       const parsed = StorageRepository.parseAndMigrateSave(rawJson, '1');
-      StorageRepository.saveSlotLocal('1', parsed.data);
+      if (!parsed.checksumValid) {
+        return 'Import rejected: save checksum does not match the payload.';
+      }
+      const [saved] = StorageRepository.saveSlotLocal('1', parsed.data);
+      if (!saved) {
+        return 'Import failed: browser storage is unavailable or its quota is full.';
+      }
       setState((prev) => ({
         ...prev,
         saveSummaries: StorageRepository.listSaveSummaries(),
