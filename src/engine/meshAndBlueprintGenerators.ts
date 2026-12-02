@@ -18,6 +18,38 @@ import {
   RenderMode
 } from './types';
 
+function hasPositiveKeyword(text: string, keyword: string): boolean {
+  let searchFrom = 0;
+  while (searchFrom < text.length) {
+    const index = text.indexOf(keyword, searchFrom);
+    if (index < 0) return false;
+    searchFrom = index + keyword.length;
+
+    const previous = index > 0 ? text[index - 1] : '';
+    if (previous && /[\\p{L}\\p{N}_]/u.test(previous)) continue;
+
+    const clauseStart = Math.max(
+      text.lastIndexOf('.', index), text.lastIndexOf(',', index),
+      text.lastIndexOf(';', index), text.lastIndexOf(':', index),
+      text.lastIndexOf('!', index), text.lastIndexOf('?', index),
+      text.lastIndexOf('\\n', index)
+    ) + 1;
+    let before = text.slice(Math.max(clauseStart, index - 64), index);
+    const contrast = /\\b(?:but|however|instead|rather|yet|tetapi|melainkan|namun|sebaliknya)\\b/gi;
+    let contrastIndex = -1;
+    let match: RegExpExecArray | null;
+    while ((match = contrast.exec(before)) !== null) contrastIndex = match.index + match[0].length;
+    if (contrastIndex >= 0) before = before.slice(contrastIndex);
+
+    if (/\\bnot\\s+only\\s*$/i.test(before)) continue;
+    const prefixNegation = /\\b(?:no|not|without|avoid|avoids|avoiding|exclude|excluded|excluding|disable|disabled|do\\s+not\\s+use|don't\\s+use|bukan|tidak|tanpa|jangan|hindari|dilarang)\\b(?:[\\s-]+[\\p{L}\\p{N}_-]+){0,3}\\s*$/iu.test(before);
+    const after = text.slice(index + keyword.length, index + keyword.length + 40);
+    const postfixNegation = /^\\s*(?:(?:is|are|was|were|be|being|should\\s+be|must\\s+be)\\s+)?(?:not|never|unnecessary|unneeded|excluded|disabled|dilarang|tidak|bukan)\\b/i.test(after);
+    if (!prefixNegation && !postfixNegation) return true;
+  }
+  return false;
+}
+
 function hashString(str: string): number {
   let h = 0;
   for (let i = 0; i < str.length; i++) {
@@ -32,25 +64,25 @@ export function detectEnginePatternFromPrompt(
 ): EnginePatternId {
   if (explicit) return explicit;
   const q = prompt.toLowerCase();
-  if (q.includes('mugen') || q.includes('duel') || q.includes('1v1') || q.includes('fighting') || q.includes('pendekar')) {
+  if (hasPositiveKeyword(q, 'mugen') || hasPositiveKeyword(q, 'duel') || hasPositiveKeyword(q, '1v1') || hasPositiveKeyword(q, 'fighting') || hasPositiveKeyword(q, 'pendekar')) {
     return 'mugen';
   }
-  if (q.includes("ren'py") || q.includes('renpy') || q.includes('visual novel') || q.includes('novel') || q.includes('cerita') || q.includes('story')) {
+  if (hasPositiveKeyword(q, "ren'py") || hasPositiveKeyword(q, 'renpy') || hasPositiveKeyword(q, 'visual novel') || hasPositiveKeyword(q, 'novel') || hasPositiveKeyword(q, 'cerita') || hasPositiveKeyword(q, 'story')) {
     return 'renpy';
   }
-  if (q.includes('rpg maker') || q.includes('rpgmaker') || q.includes('rpg') || q.includes('isometric') || q.includes('desa')) {
+  if (hasPositiveKeyword(q, 'rpg maker') || hasPositiveKeyword(q, 'rpgmaker') || hasPositiveKeyword(q, 'rpg') || hasPositiveKeyword(q, 'isometric') || hasPositiveKeyword(q, 'desa')) {
     return 'rpgmaker';
   }
-  if (q.includes('unreal') || q.includes('raycast') || q.includes('boss') || q.includes('crypt') || q.includes('dungeon')) {
+  if (hasPositiveKeyword(q, 'unreal') || hasPositiveKeyword(q, 'raycast') || hasPositiveKeyword(q, 'boss') || hasPositiveKeyword(q, 'crypt') || hasPositiveKeyword(q, 'dungeon')) {
     return 'unreal';
   }
-  if (q.includes('unity') || q.includes('shooter') || q.includes('space') || q.includes('danmaku') || q.includes('laser')) {
+  if (hasPositiveKeyword(q, 'unity') || hasPositiveKeyword(q, 'shooter') || hasPositiveKeyword(q, 'space') || hasPositiveKeyword(q, 'danmaku') || hasPositiveKeyword(q, 'laser')) {
     return 'unity';
   }
-  if (q.includes('cocos') || q.includes('defense') || q.includes('tower') || q.includes('benteng') || q.includes('bastion')) {
+  if (hasPositiveKeyword(q, 'cocos') || hasPositiveKeyword(q, 'defense') || hasPositiveKeyword(q, 'tower') || hasPositiveKeyword(q, 'benteng') || hasPositiveKeyword(q, 'bastion')) {
     return 'cocos';
   }
-  if (q.includes('love2d') || q.includes('löve') || q.includes('mode-7') || q.includes('race') || q.includes('turbo') || q.includes('runner')) {
+  if (hasPositiveKeyword(q, 'love2d') || hasPositiveKeyword(q, 'löve') || hasPositiveKeyword(q, 'mode-7') || hasPositiveKeyword(q, 'race') || hasPositiveKeyword(q, 'turbo') || hasPositiveKeyword(q, 'runner')) {
     return 'love2d';
   }
   return 'godot';
@@ -240,19 +272,19 @@ export const MeshAndBlueprintGenerators = {
       ENGINE_REFERENCE_PATTERNS.find((p) => p.id === enginePattern) ?? ENGINE_REFERENCE_PATTERNS[0];
 
     const cameraPreset: Camera3DPresetId =
-      q.includes('raycast') || q.includes('fps')
+      hasPositiveKeyword(q, 'raycast') || hasPositiveKeyword(q, 'fps')
         ? 'fps_raycast'
-        : q.includes('isometric') || q.includes('iso') || q.includes('hex') || enginePattern === 'rpgmaker'
+        : hasPositiveKeyword(q, 'isometric') || hasPositiveKeyword(q, 'iso') || hasPositiveKeyword(q, 'hex') || enginePattern === 'rpgmaker'
           ? 'iso_fixed'
           : 'follow_3_4';
     const hybridMode: HybridRender5Mode =
-      q.includes('raycast') || q.includes('fps')
+      hasPositiveKeyword(q, 'raycast') || hasPositiveKeyword(q, 'fps')
         ? 'raycast_pseudo3d'
-        : q.includes('mode-7') || q.includes('race') || q.includes('turbo')
+        : hasPositiveKeyword(q, 'mode-7') || hasPositiveKeyword(q, 'race') || hasPositiveKeyword(q, 'turbo')
           ? 'mode7_voxel'
-          : q.includes('isometric') || q.includes('iso') || enginePattern === 'rpgmaker'
+          : hasPositiveKeyword(q, 'isometric') || hasPositiveKeyword(q, 'iso') || enginePattern === 'rpgmaker'
             ? 'isometric_painter'
-            : q.includes('3d') || enginePattern === 'unreal'
+            : hasPositiveKeyword(q, '3d') || enginePattern === 'unreal'
               ? 'real_3d_lowpoly'
               : 'hybrid_2_5d_billboard';
 
@@ -262,69 +294,71 @@ export const MeshAndBlueprintGenerators = {
     else if (hybridMode === 'mode7_voxel') perspective = '2_5d_parallax';
     else if (hybridMode === 'real_3d_lowpoly') perspective = 'third_person';
 
-    const aiMode: AiPlayMode = q.includes('autopilot') ? 'autopilot' : q.includes('solo') ? 'off' : 'coop';
+    const aiMode: AiPlayMode = hasPositiveKeyword(q, 'autopilot') ? 'autopilot' : hasPositiveKeyword(q, 'solo') ? 'off' : 'coop';
 
     const genreId =
-      q.includes('visual novel') || q.includes('renpy') || q.includes("ren'py") || q.includes('cerita') || q.includes('dialog')
+      hasPositiveKeyword(q, 'visual novel') || hasPositiveKeyword(q, 'renpy') || hasPositiveKeyword(q, "ren'py") || hasPositiveKeyword(q, 'cerita') || hasPositiveKeyword(q, 'dialog')
         ? 'visual_novel'
-        : q.includes('mugen') || q.includes('duel') || q.includes('1v1') || q.includes('fighting') || q.includes('pendekar')
+        : hasPositiveKeyword(q, 'mugen') || hasPositiveKeyword(q, 'duel') || hasPositiveKeyword(q, '1v1') || hasPositiveKeyword(q, 'fighting') || hasPositiveKeyword(q, 'pendekar')
           ? 'fighting'
-          : q.includes('rhythm') || q.includes('beat')
+          : hasPositiveKeyword(q, 'rhythm') || hasPositiveKeyword(q, 'beat')
             ? 'rhythm'
-            : q.includes('race') || q.includes('mode-7') || q.includes('turbo')
+            : hasPositiveKeyword(q, 'race') || hasPositiveKeyword(q, 'mode-7') || hasPositiveKeyword(q, 'turbo')
               ? 'racing'
-              : q.includes('danmaku') || q.includes('space') || q.includes('shooter') || q.includes('laser')
+              : hasPositiveKeyword(q, 'danmaku') || hasPositiveKeyword(q, 'space') || hasPositiveKeyword(q, 'shooter') || hasPositiveKeyword(q, 'laser')
                 ? 'shooter'
-                : q.includes('hex') || q.includes('bastion') || q.includes('defense') || q.includes('tower') || q.includes('benteng')
+                : hasPositiveKeyword(q, 'hex') || hasPositiveKeyword(q, 'bastion') || hasPositiveKeyword(q, 'defense') || hasPositiveKeyword(q, 'tower') || hasPositiveKeyword(q, 'benteng')
                   ? 'tower_defense'
-                  : q.includes('crypt') || q.includes('roguelike') || q.includes('dungeon')
+                  : hasPositiveKeyword(q, 'crypt') || hasPositiveKeyword(q, 'roguelike') || hasPositiveKeyword(q, 'dungeon')
                     ? 'roguelike'
-                    : q.includes('isometric') || q.includes('rpg') || q.includes('desa')
+                    : hasPositiveKeyword(q, 'isometric') || hasPositiveKeyword(q, 'rpg') || hasPositiveKeyword(q, 'desa')
                       ? 'rpg'
                       : explicitEngine
                         ? patternSpec.defaultGenreId
                         : 'platformer';
 
     const styleId: ArtStyleId =
-      q.includes('cyber') || q.includes('neon')
+      hasPositiveKeyword(q, 'cyber') || hasPositiveKeyword(q, 'neon')
         ? 'cyberpunk'
-        : q.includes('voxel')
+        : hasPositiveKeyword(q, 'voxel')
           ? 'voxel'
-          : q.includes('watercolor') || q.includes('renpy') || q.includes("ren'py")
+          : hasPositiveKeyword(q, 'watercolor') || hasPositiveKeyword(q, 'renpy') || hasPositiveKeyword(q, "ren'py")
             ? 'watercolor'
-            : q.includes('anime') || q.includes('mugen')
+            : hasPositiveKeyword(q, 'anime') || hasPositiveKeyword(q, 'mugen')
               ? 'anime'
-              : q.includes('retro') || q.includes('mode-7')
+              : hasPositiveKeyword(q, 'retro') || hasPositiveKeyword(q, 'mode-7')
                 ? 'retro'
-                : q.includes('chibi')
+                : hasPositiveKeyword(q, 'chibi')
                   ? 'chibi'
-                  : q.includes('lowpoly')
+                  : hasPositiveKeyword(q, 'lowpoly')
                     ? 'lowpoly'
-                    : q.includes('isometric') || q.includes('iso')
+                    : hasPositiveKeyword(q, 'isometric') || hasPositiveKeyword(q, 'iso')
                       ? 'isometric'
                       : explicitEngine
                         ? patternSpec.recommendedStyleId
                         : 'pixel';
 
-    const renderMode: RenderMode = q.includes('3d')
-      ? '3D-Stack'
-      : q.includes('2d') && !q.includes('2.5d') && !q.includes('love2d')
-        ? '2D'
-        : explicitEngine
-          ? patternSpec.recommendedRenderMode
-          : '2.5D';
+    const renderMode: RenderMode = hasPositiveKeyword(q, '2.5d')
+      ? '2.5D'
+      : hasPositiveKeyword(q, '3d')
+        ? '3D-Stack'
+        : hasPositiveKeyword(q, '2d')
+          ? '2D'
+          : explicitEngine
+            ? patternSpec.recommendedRenderMode
+            : '2.5D';
 
     const physicsMode: PhysicsMode =
-      q.includes('zero-g') || q.includes('space') || genreId === 'shooter'
+      hasPositiveKeyword(q, 'zero-g') || hasPositiveKeyword(q, 'space') || genreId === 'shooter'
         ? 'Zero-G'
-        : q.includes('realistic') || q.includes('berat') || q.includes('heavy')
+        : hasPositiveKeyword(q, 'realistic') || hasPositiveKeyword(q, 'berat') || hasPositiveKeyword(q, 'heavy')
           ? 'Realistic'
           : patternSpec.recommendedPhysicsMode;
 
     const weather =
-      q.includes('storm') || q.includes('badai') || q.includes('rain') || q.includes('hujan') || q.includes('malam')
+      hasPositiveKeyword(q, 'storm') || hasPositiveKeyword(q, 'badai') || hasPositiveKeyword(q, 'rain') || hasPositiveKeyword(q, 'hujan') || hasPositiveKeyword(q, 'malam')
         ? 'Hujan'
-        : q.includes('snow') || q.includes('salju') || q.includes('winter')
+        : hasPositiveKeyword(q, 'snow') || hasPositiveKeyword(q, 'salju') || hasPositiveKeyword(q, 'winter')
           ? 'Salju'
           : 'Cerah';
 
