@@ -17,7 +17,16 @@ export interface GeneratedWorldVariationSpec {
 
 const BIOMES = ['forest', 'desert', 'coastal', 'volcanic', 'swamp', 'snowfield', 'urban', 'cavern'] as const;
 const LAYOUTS = ['branching-path', 'room-chain', 'arena-rings', 'loop-and-shortcuts', 'open-chunks'] as const;
-const TILESETS = ['moss-stone', 'sun-baked-clay', 'coral-sand', 'obsidian-ash', 'reed-mud', 'frost-crystal', 'neon-concrete', 'cave-basalt'] as const;
+const TILESETS: Record<string, readonly string[]> = {
+  forest: ['moss-stone', 'ancient-wood', 'fern-brick', 'root-weave'],
+  desert: ['sun-baked-clay', 'red-dune', 'salt-rock', 'glass-sand'],
+  coastal: ['coral-sand', 'tide-pool', 'driftwood', 'pearl-stone'],
+  volcanic: ['obsidian-ash', 'basalt-crack', 'magma-glass', 'cinder-rock'],
+  swamp: ['reed-mud', 'peat-board', 'bog-stone', 'mangrove-root'],
+  snowfield: ['frost-crystal', 'blue-ice', 'snow-packed', 'glacier-rock'],
+  urban: ['neon-concrete', 'rusted-steel', 'street-asphalt', 'glass-panel'],
+  cavern: ['cave-basalt', 'stalactite-rock', 'glow-moss', 'crystal-vein']
+};
 const TERRAIN = ['stepped', 'rolling', 'terraced', 'broken', 'layered', 'flat-with-obstacles'] as const;
 const ROUTES = ['main-route-with-side-loot', 'two-route-choice', 'vertical-ascent', 'circular-loop', 'multi-room-gates'] as const;
 const LANDMARKS = [
@@ -41,6 +50,27 @@ function pick<T>(items: readonly T[], random: () => number): T {
   return items[Math.floor(random() * items.length)] ?? items[0];
 }
 
+function isNegatedAt(text: string, index: number): boolean {
+  const clauseStart = Math.max(
+    text.lastIndexOf('.', index), text.lastIndexOf(',', index),
+    text.lastIndexOf(';', index), text.lastIndexOf(':', index),
+    text.lastIndexOf('!', index), text.lastIndexOf('?', index),
+    text.lastIndexOf('\n', index)
+  ) + 1;
+  let before = text.slice(Math.max(clauseStart, index - 64), index);
+  const contrast = /\b(?:but|however|instead|rather|yet|tetapi|melainkan|namun|sebaliknya)\b/gi;
+  let match: RegExpExecArray | null;
+  let contrastEnd = -1;
+  while ((match = contrast.exec(before)) !== null) contrastEnd = match.index + match[0].length;
+  if (contrastEnd >= 0) before = before.slice(contrastEnd);
+  return /\b(?:no|not|without|avoid|exclude|excluding|disable|disabled|bukan|tidak|tanpa|jangan|hindari)\b(?:\s+[\p{L}\p{N}_-]+){0,2}\s*$/iu.test(before);
+}
+
+function findPositiveMatch(q: string, pattern: RegExp): boolean {
+  const match = pattern.exec(q);
+  return Boolean(match && !isNegatedAt(q, match.index));
+}
+
 function explicitBiome(prompt: string): string | undefined {
   const q = prompt.toLowerCase();
   const matches: Array<[RegExp, string]> = [
@@ -53,17 +83,19 @@ function explicitBiome(prompt: string): string | undefined {
     [/\b(city|urban|kota|metropolis)\b/, 'urban'],
     [/\b(cave|cavern|gua|underground)\b/, 'cavern']
   ];
-  return matches.find(([pattern]) => pattern.test(q))?.[1];
+  return matches.find(([pattern]) => findPositiveMatch(q, pattern))?.[1];
 }
 
 function explicitLayout(prompt: string): string | undefined {
   const q = prompt.toLowerCase();
-  if (/\b(open world|open-world|dunia terbuka)\b/.test(q)) return 'open-chunks';
-  if (/\b(arena|boss room|ruang boss)\b/.test(q)) return 'arena-rings';
-  if (/\b(dungeon|roguelike|ruang berantai)\b/.test(q)) return 'room-chain';
-  if (/\b(metroidvania|loop|jalan memutar)\b/.test(q)) return 'loop-and-shortcuts';
-  if (/\b(branching|multiple paths|banyak jalur)\b/.test(q)) return 'branching-path';
-  return undefined;
+  const matches: Array<[RegExp, string]> = [
+    [/\b(open world|open-world|dunia terbuka)\b/, 'open-chunks'],
+    [/\b(arena|boss room|ruang boss)\b/, 'arena-rings'],
+    [/\b(dungeon|roguelike|ruang berantai)\b/, 'room-chain'],
+    [/\b(metroidvania|loop|jalan memutar)\b/, 'loop-and-shortcuts'],
+    [/\b(branching|multiple paths|banyak jalur)\b/, 'branching-path']
+  ];
+  return matches.find(([pattern]) => findPositiveMatch(q, pattern))?.[1];
 }
 
 /**
@@ -78,8 +110,7 @@ export function generateWorldVariation(
   const safeSeed = Number.isSafeInteger(seed) ? ((seed >>> 0) || 1) : 1;
   const random = createRng(safeSeed);
   const biome = explicitBiome(prompt) ?? pick(BIOMES, random);
-  const biomeIndex = BIOMES.indexOf(biome as (typeof BIOMES)[number]);
-  const tileSet = TILESETS[Math.max(0, biomeIndex)] ?? pick(TILESETS, random);
+  const tileSet = pick(TILESETS[biome] ?? ['neutral-grid'], random);
   const layout = explicitLayout(prompt) ?? pick(LAYOUTS, random);
   const terrainPattern = pick(TERRAIN, random);
   const routePattern = pick(ROUTES, random);
