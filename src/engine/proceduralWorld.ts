@@ -13,6 +13,9 @@ export interface GeneratedWorldVariationSpec {
   heightTiles: number;
   tileSize: number;
   landmarks: string[];
+  tileRows: string[];
+  tileLegend: { floor: string; wall: string; hazard: string; decor: string; spawn: string; goal: string };
+  solidTiles: string[];
 }
 
 const BIOMES = ['forest', 'desert', 'coastal', 'volcanic', 'swamp', 'snowfield', 'urban', 'cavern'] as const;
@@ -130,6 +133,38 @@ export function generateWorldVariation(
   }
   const widthTiles = 32 + Math.floor(random() * 17);
   const heightTiles = 20 + Math.floor(random() * 13);
+  const centerY = Math.floor(heightTiles / 2);
+  const centerX = Math.floor(widthTiles / 2);
+  const tileRows = Array.from({ length: heightTiles }, (_, y) => {
+    let row = '';
+    for (let x = 0; x < widthTiles; x++) {
+      if (x === 0 || y === 0 || x === widthTiles - 1 || y === heightTiles - 1) {
+        row += '#';
+      } else if (y === centerY) {
+        row += '.';
+      } else if (layout === 'room-chain' && x % 8 === 0) {
+        row += '#';
+      } else if (
+        layout === 'arena-rings' &&
+        Math.abs(x - centerX) + Math.abs(y - centerY) >= 6 &&
+        Math.abs(x - centerX) + Math.abs(y - centerY) <= 7
+      ) {
+        row += '#';
+      } else if (
+        layout === 'loop-and-shortcuts' &&
+        (y === Math.floor(heightTiles / 3) || y === Math.floor((heightTiles * 2) / 3))
+      ) {
+        row += '.';
+      } else {
+        const roll = random();
+        row += roll < 0.08 ? '#' : roll < 0.11 ? '~' : roll < 0.15 ? '*' : '.';
+      }
+    }
+    if (y === centerY) {
+      row = row.slice(0, 1) + 'S' + row.slice(2, -1) + 'G' + row.slice(-1);
+    }
+    return row;
+  });
   const tileSize = renderMode === '3D-Stack' ? 1 : 16;
   return {
     seed: safeSeed,
@@ -143,7 +178,10 @@ export function generateWorldVariation(
     widthTiles,
     heightTiles,
     tileSize,
-    landmarks
+    landmarks,
+    tileRows,
+    tileLegend: { floor: '.', wall: '#', hazard: '~', decor: '*', spawn: 'S', goal: 'G' },
+    solidTiles: ['#']
   };
 }
 
