@@ -42,6 +42,8 @@ interface PeerSession {
   ws: WebSocket;
   roomCode: string | null;
   alive: boolean;
+  messageTokens: number;
+  tokenRefillMs: number;
 }
 
 const rooms = new Map<string, MultiplayerRoomSim>();
@@ -155,12 +157,22 @@ async function startServer(): Promise<void> {
 
   wss.on('connection', (ws) => {
     const peerId = `p_${crypto.randomBytes(4).toString('hex')}`;
-    const session: PeerSession = { id: peerId, ws, roomCode: null, alive: true };
+    const session: PeerSession = { id: peerId, ws, roomCode: null, alive: true, messageTokens: 120, tokenRefillMs: Date.now() };
     peers.set(ws, session);
     ws.on('pong', () => { session.alive = true; });
     ws.on('error', () => { ws.terminate(); });
 
     ws.on('message', (rawData) => {
+      const nowMs = Date.now();
+      const elapsedMs = Math.max(0, nowMs - session.tokenRefillMs);
+      session.messageTokens = Math.min(120, session.messageTokens + elapsedMs * 0.12);
+      session.tokenRefillMs = nowMs;
+      if (session.messageTokens < 1) {
+        ws.close(1008, 'Message rate limit exceeded');
+        return;
+      }
+      session.messageTokens -= 1;
+
       let parsed: ClientToServerMsg;
       try {
         const text = typeof rawData === 'string' ? rawData : rawData.toString('utf8');
