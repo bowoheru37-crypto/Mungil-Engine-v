@@ -629,7 +629,7 @@ export const GameShellScreen: React.FC = () => {
         // Also allow Gamepad Y/Start when paused or on title screen
         if (typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function') {
           const pads = navigator.getGamepads();
-          const gp = pads ? Array.from(pads).find((p) => p && p.connected) : null;
+          const gp = findFirstConnectedGamepad(pads);
           if (gp) {
             const startDown = Boolean(gp.buttons[9]?.pressed);
             const yDown = Boolean(gp.buttons[3]?.pressed);
