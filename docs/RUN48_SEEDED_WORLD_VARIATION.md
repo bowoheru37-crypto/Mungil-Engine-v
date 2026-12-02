@@ -18,8 +18,9 @@ This patch adds a deterministic world-recipe contract to the existing React/Vite
 - Added role-level prompt exclusion checks. Explicit enemy exclusions remove enemy prefabs and enemy-defeated rules; explicit collectible exclusions remove pickup prefabs and shard-collection rules.
 - Added multiple seeded tileset variants per biome and bounded map/terrain/route variation.
 - Added negation-aware biome/layout extraction so a negative world phrase does not become a positive requirement.
-- Filtered excluded enemy/pickup roles from prefabs, matching gameplay rules and conflicting quest descriptions.
-- Added tests for deterministic replay, different-seed variation, explicit biome/layout precedence, tile diversity, negative world phrases, 2D/2.5D contract preservation, and enemy/collectible exclusions.
+- Filtered excluded enemy/pickup roles from prefabs, matching gameplay rules and conflicting quest descriptions during initial generation and refinement.
+- Kept the world-recipe dimension and tile-size metadata synchronized when a refinement changes the requested render dimension.
+- Added tests for deterministic replay, different-seed variation, explicit biome/layout precedence, tile diversity, negative world phrases, 2D/2.5D contract preservation, and enemy/collectible exclusions, including refinement-time changes.
 
 ## Important boundary
 
