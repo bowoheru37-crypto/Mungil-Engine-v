@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { generateWorldVariation, promptExcludesRole } from './proceduralWorld';
+import { MeshAndBlueprintGenerators } from './meshAndBlueprintGenerators';
 
 test('world recipe is deterministic for an explicit seed', () => {
   const a = generateWorldVariation(741, '2D forest adventure', '2D');
@@ -33,8 +34,6 @@ test('enemy and collectible exclusions are recognized independently', () => {
   assert.equal(promptExcludesRole('Platformer with enemies and coins', 'enemy'), false);
   assert.equal(promptExcludesRole('Collect coins and relics', 'pickup'), false);
 });
-
-import { MeshAndBlueprintGenerators } from './meshAndBlueprintGenerators';
 
 test('blueprint carries seeded world recipe without changing explicit dimensions', () => {
   const first = MeshAndBlueprintGenerators.generateCompleteGameBlueprint(51, '2D forest open world');
