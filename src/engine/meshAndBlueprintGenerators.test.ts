@@ -59,3 +59,40 @@ test('explicit 2.5D and 3D dimensions are not confused', () => {
 test('negative genre keywords do not force an unrelated engine pattern', () => {
   assert.equal(MeshAndBlueprintGenerators.detectEnginePatternFromPrompt('not RPG, use a 2D platformer'), 'godot');
 });
+
+test('same prompt produces seed-driven blueprint variations and explicit seeds remain reproducible', () => {
+  const prompt = '2D action adventure with a guardian, relics and three chapters';
+  const first = MeshAndBlueprintGenerators.generateCompleteGameBlueprint(12345, prompt);
+  const repeated = MeshAndBlueprintGenerators.generateCompleteGameBlueprint(12345, prompt);
+  const alternate = MeshAndBlueprintGenerators.generateCompleteGameBlueprint(54321, prompt);
+
+  assert.deepEqual(first, repeated);
+  assert.notDeepEqual(first.prefabs, alternate.prefabs);
+  assert.notDeepEqual(first.levelQuests, alternate.levelQuests);
+  assert.notDeepEqual(first.rules, alternate.rules);
+  assert.notDeepEqual(
+    {
+      map: first.mapLayoutId, tiles: first.tileSetId, music: first.musicMoodId,
+      hud: first.hudPresetId, controls: first.controlPresetId, mechanics: first.mechanicProfileId
+    },
+    {
+      map: alternate.mapLayoutId, tiles: alternate.tileSetId, music: alternate.musicMoodId,
+      hud: alternate.hudPresetId, controls: alternate.controlPresetId, mechanics: alternate.mechanicProfileId
+    }
+  );
+  assert.ok(first.mapLayoutId && first.tileSetId && first.musicMoodId);
+  assert.ok(first.hudPresetId && first.controlPresetId && first.mechanicProfileId);
+  assert.equal(first.prefabs.length, 3);
+  assert.equal(first.prefabs[0].role, 'player');
+  assert.equal(first.prefabs[1].role, 'enemy');
+  assert.equal(first.prefabs[2].role, 'pickup');
+  assert.ok(first.prefabs.every((prefab) => Number.isFinite(prefab.triCount) && prefab.triCount > 0));
+});
+
+test('explicit protagonist name in the prompt is not replaced by procedural archetype selection', () => {
+  const blueprint = MeshAndBlueprintGenerators.generateCompleteGameBlueprint(
+    54321,
+    '2D action game starring Bowo'
+  );
+  assert.equal(blueprint.prefabs[0].name, 'Bowo Guardian');
+});

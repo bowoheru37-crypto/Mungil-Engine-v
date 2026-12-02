@@ -58,6 +58,15 @@ function hashString(str: string): number {
   return h;
 }
 
+function createBlueprintRng(seed: number, scope: string): () => number {
+  const scopedSeed = (seed ^ hashString(`blueprint-v2:${scope}`)) >>> 0;
+  return BytecodeVm.createSeedRng(scopedSeed);
+}
+
+function pickSeeded<T>(rng: () => number, options: readonly T[]): T {
+  return options[Math.min(options.length - 1, Math.floor(rng() * options.length))];
+}
+
 export function detectEnginePatternFromPrompt(
   prompt: string,
   explicit?: EnginePatternId
@@ -403,11 +412,114 @@ export const MeshAndBlueprintGenerators = {
           ? 'Salju'
           : 'Cerah';
 
+    // Each subsystem gets an independent deterministic stream. Adding an audio
+    // variation later must not reshuffle actor names or level objectives.
+    const playerArchetype = hasPositiveKeyword(q, 'bowo')
+      ? 'Bowo Guardian'
+      : pickSeeded(createBlueprintRng(seed, 'player-archetype'), [
+          'Lumen Vanguard', 'Rift Runner', 'Ember Monk', 'Tide Warden', 'Aether Scout'
+        ]);
+    const enemyArchetype = pickSeeded(createBlueprintRng(seed, 'enemy-archetype'), [
+      'Shade Wisp', 'Iron Stalker', 'Moss Brute', 'Void Archer', 'Storm Hound'
+    ]);
+    const pickupArchetype = pickSeeded(createBlueprintRng(seed, 'pickup-archetype'), [
+      'Pulse Shard', 'Echo Relic', 'Solar Sigil', 'Arc Cell', 'Moon Token'
+    ]);
     const prefabs: BlueprintPrefabSpec[] = [
-      { name: 'Hero Bowo Rig', role: 'player', meshCategory: 'character', triCount: 120, collider: 'Capsule/Box' },
-      { name: 'Guardian Mob', role: 'enemy', meshCategory: 'prop', triCount: 64, collider: 'Circle' },
-      { name: 'Light Relic', role: 'pickup', meshCategory: 'prop', triCount: 24, collider: 'Trigger' }
+      {
+        name: playerArchetype,
+        role: 'player',
+        meshCategory: 'character',
+        triCount: 104 + Math.floor(createBlueprintRng(seed, 'player-mesh-budget')() * 49),
+        collider: 'Capsule/Box'
+      },
+      {
+        name: enemyArchetype,
+        role: 'enemy',
+        meshCategory: 'prop',
+        triCount: 48 + Math.floor(createBlueprintRng(seed, 'enemy-mesh-budget')() * 33),
+        collider: 'Circle'
+      },
+      {
+        name: pickupArchetype,
+        role: 'pickup',
+        meshCategory: 'prop',
+        triCount: 16 + Math.floor(createBlueprintRng(seed, 'pickup-mesh-budget')() * 17),
+        collider: 'Trigger'
+      }
     ];
+
+    const questVariants: Record<string, string[][]> = {
+      visual_novel: [
+        ['Scene 1: Surat dari Menara Senja', 'Scene 2: Rahasia di Balik Lentera', 'Scene 3: Pilihan Penjaga Fajar'],
+        ['Scene 1: Tamu di Desa Hujan', 'Scene 2: Janji di Jembatan Tua', 'Scene 3: Dua Akhir Sang Pengembara']
+      ],
+      fighting: [
+        ['Round 1: Uji Guard dan Parry', 'Round 2: Counter Rush Sentinel', 'Final Round: Duel Kala'],
+        ['Round 1: Arena Retak', 'Round 2: Baca Feint dan Punish', 'Final Round: Last Stand Champion']
+      ],
+      racing: [
+        ['Lap 1: Kuasai Racing Line', 'Lap 2: Hindari Hazard dan Draft', 'Final Lap: Sprint Finish'],
+        ['Stage 1: Neon Harbor', 'Stage 2: Tunnel Drift', 'Final Stage: Skyline Circuit']
+      ],
+      shooter: [
+        ['Wave 1: Clear the Outer Ring', 'Wave 2: Survive Crossfire', 'Final Wave: Disable the Core'],
+        ['Sector 1: Scout Drones', 'Sector 2: Break the Shield', 'Final Sector: Defeat the Carrier']
+      ],
+      tower_defense: [
+        ['Wave 1: Secure the Gate', 'Wave 2: Reinforce the Crossing', 'Final Wave: Hold the Core'],
+        ['Stage 1: Build the First Line', 'Stage 2: Counter Armored Units', 'Final Stage: Protect the Citadel']
+      ],
+      default: [
+        ['Chapter 1: Find the First Relic', 'Chapter 2: Open the Ancient Route', 'Chapter 3: Face the Final Guardian'],
+        ['Chapter 1: Escape the Forgotten Ruins', 'Chapter 2: Restore the Beacon', 'Chapter 3: Break the Last Seal'],
+        ['Chapter 1: Explore the Wild Frontier', 'Chapter 2: Master the Trial', 'Chapter 3: Defend the Homeward Gate']
+      ]
+    };
+    const levelQuests = pickSeeded(
+      createBlueprintRng(seed, 'level-quest-variant'),
+      questVariants[genreId] ?? questVariants.default
+    );
+
+    const ruleVariants: Array<Array<{ condition: string; action: string }>> = [
+      [
+        { condition: 'shard_collect', action: 'score_100' },
+        { condition: 'enemy_defeated', action: 'heal_10' }
+      ],
+      [
+        { condition: 'enemy_defeated', action: 'bonus_coin' },
+        { condition: 'switch_activated', action: 'score_100' }
+      ],
+      [
+        { condition: 'switch_activated', action: 'heal_10' },
+        { condition: 'shard_collect', action: 'bonus_coin' }
+      ]
+    ];
+    const rules = pickSeeded(
+      createBlueprintRng(seed, 'event-rule-variant'),
+      ruleVariants
+    ).map((rule, index) => ({ id: `bp_${index + 1}`, ...rule, enabled: true }));
+
+    // Lightweight selectors let downstream scene, atlas, audio and HUD systems
+    // resolve distinct content without embedding large assets in the blueprint.
+    const mapLayoutId = pickSeeded(createBlueprintRng(seed, 'map-layout'), [
+      'sunken_causeway', 'floating_islands', 'lantern_village', 'broken_citadel', 'storm_harbor'
+    ]);
+    const tileSetId = pickSeeded(createBlueprintRng(seed, 'tile-set'), [
+      'moss_stone_16px', 'dawn_wood_16px', 'storm_iron_16px', 'moon_sand_16px', 'neon_circuit_16px'
+    ]);
+    const musicMoodId = pickSeeded(createBlueprintRng(seed, 'music-mood'), [
+      'ambient_dawn', 'percussive_chase', 'mystic_strings', 'retro_arcade', 'minimal_tension'
+    ]);
+    const hudPresetId = pickSeeded(createBlueprintRng(seed, 'hud-preset'), [
+      'compact_edge', 'diegetic_minimal', 'arcade_scorebar', 'radial_mobile', 'story_dialogue'
+    ]);
+    const controlPresetId = pickSeeded(createBlueprintRng(seed, 'control-preset'), [
+      'left_stick_action', 'tap_swipe', 'twin_stick_compact', 'single_button_context', 'racing_steer'
+    ]);
+    const mechanicProfileId = pickSeeded(createBlueprintRng(seed, 'mechanic-profile'), [
+      'momentum_platforming', 'parry_counter', 'route_exploration', 'resource_risk_reward', 'timed_combo'
+    ]);
 
     return {
       seed,
@@ -426,28 +538,14 @@ export const MeshAndBlueprintGenerators = {
       aiMode,
       repoStack: [activeRepoId, `pattern_${enginePattern}`, 'gh_axmol', 'gh_mcp_game_deck'],
       prefabs,
-      levelQuests:
-        enginePattern === 'renpy'
-          ? [
-              'Scene 1: Pertemuan di Desa Fajar',
-              'Scene 2: Pilihan Cahaya vs Bayangan',
-              'Scene 3: Ending Penjaga Lentera'
-            ]
-          : enginePattern === 'mugen'
-            ? [
-                'Round 1: Duel Guard Bayangan (Parry Timing)',
-                'Round 2: Counter Rush Sentinel',
-                'Final Round: Boss Kala Frame-Perfect Duel'
-              ]
-            : [
-                'Ch 1: Collect Shards & Awaken Shrine',
-                'Ch 2: Activate Switches & Reflect Bolts',
-                'Ch 3: Defeat Boss Kala & Escape Gate'
-              ],
-      rules: [
-        { id: 'bp_1', condition: 'shard_collect', action: 'score_100', enabled: true },
-        { id: 'bp_2', condition: 'enemy_defeated', action: 'heal_10', enabled: true }
-      ],
+      levelQuests,
+      rules,
+      mapLayoutId,
+      tileSetId,
+      musicMoodId,
+      hudPresetId,
+      controlPresetId,
+      mechanicProfileId,
       budgetReport: {
         targetFps: 30,
         drawCallsEst: enginePattern === 'renpy' || enginePattern === 'love2d' ? 14 : 18,
