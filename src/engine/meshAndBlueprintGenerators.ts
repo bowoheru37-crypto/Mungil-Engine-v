@@ -2,6 +2,7 @@ import { BytecodeVm } from './bytecodeVm';
 import { ENGINE_REFERENCE_PATTERNS } from './catalogs';
 import { simKindForGenre } from './gameSimulationData';
 import { Space3DConstants } from './qolbuSpace3D';
+import { generateWorldVariation, promptExcludesRole } from './proceduralWorld';
 import {
   AiPlayMode,
   ArtStyleId,
@@ -403,11 +404,41 @@ export const MeshAndBlueprintGenerators = {
           ? 'Salju'
           : 'Cerah';
 
+    const excludesEnemies = promptExcludesRole(prompt, 'enemy');
+    const excludesPickups = promptExcludesRole(prompt, 'pickup');
     const prefabs: BlueprintPrefabSpec[] = [
       { name: 'Hero Bowo Rig', role: 'player', meshCategory: 'character', triCount: 120, collider: 'Capsule/Box' },
       { name: 'Guardian Mob', role: 'enemy', meshCategory: 'prop', triCount: 64, collider: 'Circle' },
       { name: 'Light Relic', role: 'pickup', meshCategory: 'prop', triCount: 24, collider: 'Trigger' }
-    ];
+    ].filter((prefab) =>
+      !(excludesEnemies && prefab.role === 'enemy') &&
+      !(excludesPickups && prefab.role === 'pickup')
+    );
+    const worldVariation = generateWorldVariation(seed, prompt, renderMode);
+
+    const baseLevelQuests: string[] =
+      enginePattern === 'renpy'
+        ? [
+            'Scene 1: Pertemuan di Desa Fajar',
+            'Scene 2: Pilihan Cahaya vs Bayangan',
+            'Scene 3: Ending Penjaga Lentera'
+          ]
+        : enginePattern === 'mugen'
+          ? [
+              'Round 1: Duel Guard Bayangan (Parry Timing)',
+              'Round 2: Counter Rush Sentinel',
+              'Final Round: Boss Kala Frame-Perfect Duel'
+            ]
+          : [
+              'Ch 1: Collect Shards & Awaken Shrine',
+              'Ch 2: Activate Switches & Reflect Bolts',
+              'Ch 3: Defeat Boss Kala & Escape Gate'
+            ];
+    const levelQuests = baseLevelQuests.filter((quest) =>
+      !(excludesPickups && /collect|shard|pickup|loot|relic/i.test(quest)) &&
+      !(excludesEnemies && /enemy|enemies|defeat|boss|duel|guard|sentinel|foe/i.test(quest))
+    );
+    if (levelQuests.length === 0) levelQuests.push('Explore the world and reach the final landmark');
 
     return {
       seed,
@@ -426,28 +457,15 @@ export const MeshAndBlueprintGenerators = {
       aiMode,
       repoStack: [activeRepoId, `pattern_${enginePattern}`, 'gh_axmol', 'gh_mcp_game_deck'],
       prefabs,
-      levelQuests:
-        enginePattern === 'renpy'
-          ? [
-              'Scene 1: Pertemuan di Desa Fajar',
-              'Scene 2: Pilihan Cahaya vs Bayangan',
-              'Scene 3: Ending Penjaga Lentera'
-            ]
-          : enginePattern === 'mugen'
-            ? [
-                'Round 1: Duel Guard Bayangan (Parry Timing)',
-                'Round 2: Counter Rush Sentinel',
-                'Final Round: Boss Kala Frame-Perfect Duel'
-              ]
-            : [
-                'Ch 1: Collect Shards & Awaken Shrine',
-                'Ch 2: Activate Switches & Reflect Bolts',
-                'Ch 3: Defeat Boss Kala & Escape Gate'
-              ],
+      levelQuests,
+      worldVariation,
       rules: [
         { id: 'bp_1', condition: 'shard_collect', action: 'score_100', enabled: true },
         { id: 'bp_2', condition: 'enemy_defeated', action: 'heal_10', enabled: true }
-      ],
+      ].filter((rule) =>
+        !(excludesPickups && rule.condition === 'shard_collect') &&
+        !(excludesEnemies && rule.condition === 'enemy_defeated')
+      ),
       budgetReport: {
         targetFps: 30,
         drawCallsEst: enginePattern === 'renpy' || enginePattern === 'love2d' ? 14 : 18,

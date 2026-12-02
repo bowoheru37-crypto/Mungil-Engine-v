@@ -510,6 +510,24 @@ export interface BlueprintPrefabSpec {
   collider: string;
 }
 
+export interface GeneratedWorldVariationSpec {
+  seed: number;
+  variationKey: string;
+  renderMode: RenderMode;
+  biome: string;
+  mapLayout: string;
+  tileSet: string;
+  terrainPattern: string;
+  routePattern: string;
+  widthTiles: number;
+  heightTiles: number;
+  tileSize: number;
+  landmarks: string[];
+  tileRows: string[];
+  tileLegend: { floor: string; wall: string; hazard: string; decor: string; spawn: string; goal: string };
+  solidTiles: string[];
+}
+
 export interface BlueprintBudgetReport {
   targetFps: number;
   drawCallsEst: number;
@@ -556,6 +574,7 @@ export interface GeneratedGameBlueprintSpec {
   renderMode: RenderMode;
   styleId: ArtStyleId;
   weather: WeatherKind;
+  worldVariation: GeneratedWorldVariationSpec;
   aiMode: AiPlayMode;
   repoStack: string[];
   prefabs: BlueprintPrefabSpec[];

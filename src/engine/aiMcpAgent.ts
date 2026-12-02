@@ -2,6 +2,7 @@ import { ENGINE_REFERENCE_PATTERNS } from './catalogs';
 import { simKindForGenre } from './gameSimulationData';
 import { Generators } from './generators';
 import { MeshAndBlueprintGenerators } from './meshAndBlueprintGenerators';
+import { promptExcludesRole } from './proceduralWorld';
 import {
   AiPlayMode,
   ArtStyleId,
@@ -485,12 +486,33 @@ export const AiMcpAgent = {
 
     const nextRevision = (currentBundle.revision || 1) + 1;
     const drawCallsEst = requestedTier === 'eco' ? 16 : currentBundle.blueprint.budgetReport.drawCallsEst;
+    const excludesEnemies = promptExcludesRole(raw, 'enemy');
+    const excludesPickups = promptExcludesRole(raw, 'pickup');
+    const refinedQuests = currentBundle.blueprint.levelQuests.filter((quest) =>
+      !(excludesPickups && /collect|shard|pickup|loot|relic/i.test(quest)) &&
+      !(excludesEnemies && /enemy|enemies|defeat|boss|duel|guard|sentinel|foe/i.test(quest))
+    );
+    if (refinedQuests.length === 0) refinedQuests.push('Explore the world and reach the final landmark');
     const updatedBlueprint: GeneratedGameBlueprintSpec = {
       ...currentBundle.blueprint,
       enginePattern,
       genreId,
       simKind: simKindForGenre(genreId),
       renderMode,
+      worldVariation: {
+        ...currentBundle.blueprint.worldVariation,
+        renderMode,
+        tileSize: renderMode === '3D-Stack' ? 1 : 16
+      },
+      prefabs: currentBundle.blueprint.prefabs.filter((prefab) =>
+        !(excludesEnemies && prefab.role === 'enemy') &&
+        !(excludesPickups && prefab.role === 'pickup')
+      ),
+      levelQuests: refinedQuests,
+      rules: currentBundle.blueprint.rules.filter((rule) =>
+        !(excludesPickups && rule.condition === 'shard_collect') &&
+        !(excludesEnemies && rule.condition === 'enemy_defeated')
+      ),
       physicsMode,
       styleId,
       weather,
