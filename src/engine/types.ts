@@ -561,6 +561,13 @@ export interface GeneratedGameBlueprintSpec {
   prefabs: BlueprintPrefabSpec[];
   levelQuests: string[];
   rules: EventRuleSpec[];
+  /** Seeded content selectors; consumers resolve these IDs to lightweight assets/configs. */
+  mapLayoutId?: string;
+  tileSetId?: string;
+  musicMoodId?: string;
+  hudPresetId?: string;
+  controlPresetId?: string;
+  mechanicProfileId?: string;
   budgetReport: BlueprintBudgetReport;
 }
 
