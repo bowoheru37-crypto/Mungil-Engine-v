@@ -41,6 +41,8 @@ test('save writes report quota failures and reject invalid slot identifiers', ()
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage });
   try {
     assert.equal(StorageRepository.saveSlotLocal('invalid', makePayload())[0], false);
+    assert.equal(StorageRepository.saveSlotLocal('1', { ...makePayload(), slotId: '2' })[0], false);
+    assert.equal(StorageRepository.saveSlotLocal('1', { ...makePayload(), gameTitle: 'x'.repeat(520_000) })[0], false);
     assert.equal(StorageRepository.saveSlotLocal('1', makePayload())[0], true);
     assert.ok(StorageRepository.loadSlotLocal('1'));
     Object.defineProperty(globalThis, 'localStorage', {
