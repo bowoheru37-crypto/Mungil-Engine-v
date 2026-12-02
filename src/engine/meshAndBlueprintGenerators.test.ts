@@ -29,7 +29,7 @@ test('procedural mesh export contains valid glTF 2.0 geometry accessors and buff
 test('negative prompt clauses do not become positive render, camera, style, weather or physics requirements', () => {
   const blueprint = MeshAndBlueprintGenerators.generateCompleteGameBlueprint(
     123,
-    '2D platformer, not 3D, not isometric, no rain, no cyberpunk, no realistic physics'
+    '2D platformer, not 3D, not isometric, no rain, no cyberpunk, no realistic physics; voxel art is not used'
   );
   assert.equal(blueprint.renderMode, '2D');
   assert.notEqual(blueprint.hybridMode, 'real_3d_lowpoly');
