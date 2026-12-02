@@ -518,8 +518,13 @@ export const EngineStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
       worldState: ws
     });
     const res = StorageRepository.saveSlotLocal(slotId, payload);
+    if (!res[0]) {
+      setState((prev) => ({ ...prev, statusBanner: 'Save failed: storage quota or browser permission limit reached.' }));
+      return res;
+    }
     setState((prev) => ({
       ...prev,
+      statusBanner: 'Progress saved.',
       saveSummaries: StorageRepository.listSaveSummaries(),
       latestSave: StorageRepository.getLatestSaveSlot()
     }));
@@ -1065,13 +1070,7 @@ export const EngineStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
     assetManagerRef.current.loadLevelBundle(d.level);
     const restored = GameSimulation.restoreWorldFromSave(d, stateRef.current.customCharacter);
     activeWorldRef.current = restored;
-    const validStyles: ArtStyleId[] = [
-      'pixel', 'anime', 'cartoon', 'minimal', 'retro', 'cyberpunk',
-      'lowpoly', 'watercolor', 'chibi', 'isometric', 'silhouette', 'voxel'
-    ];
-    const nextStyle: ArtStyleId = validStyles.includes(d.styleId as ArtStyleId)
-      ? (d.styleId as ArtStyleId)
-      : 'pixel';
+    const nextStyle = StorageRepository.normalizeStyleId(d.styleId);
 
     setState((prev) => ({
       ...prev,
@@ -1102,7 +1101,27 @@ export const EngineStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
     }
     try {
       const parsed = StorageRepository.parseAndMigrateSave(rawJson, '1');
-      StorageRepository.saveSlotLocal('1', parsed.data);
+      if (!parsed.checksumValid) {
+        return 'Import rejected: save checksum does not match the payload.';
+      }
+      const imported = StorageRepository.buildSavePayload({
+        slotId: '1',
+        gameTitle: parsed.data.gameTitle,
+        level: parsed.data.level,
+        hp: parsed.data.hp,
+        energy: parsed.data.energy,
+        coins: parsed.data.coins,
+        shards: parsed.data.shards,
+        score: parsed.data.score,
+        kills: parsed.data.kills,
+        potions: parsed.data.potions,
+        styleId: StorageRepository.normalizeStyleId(parsed.data.styleId),
+        worldState: parsed.data.worldState
+      });
+      const [saved] = StorageRepository.saveSlotLocal('1', imported);
+      if (!saved) {
+        return 'Import failed: browser storage is unavailable or its quota is full.';
+      }
       setState((prev) => ({
         ...prev,
         saveSummaries: StorageRepository.listSaveSummaries(),

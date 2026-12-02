@@ -72,12 +72,29 @@ function readItem(key: string): string | null {
   }
 }
 
-function writeItem(key: string, val: string): void {
+function writeItem(key: string, val: string): boolean {
   try {
-    if (typeof localStorage !== 'undefined') localStorage.setItem(key, val);
+    if (typeof localStorage === 'undefined') return false;
+    localStorage.setItem(key, val);
+    return true;
   } catch {
-    // Ignore storage quota issues gracefully
+    // Storage quota, privacy mode and security errors must be reported to callers.
+    return false;
   }
+}
+
+function stableStringify(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+  if (value !== null && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${stableStringify(record[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+function computeFullSaveChecksum(payload: SaveSlotData): string {
+  const { checksum: _checksum, ...body } = payload;
+  return BytecodeVm.computeChecksum(stableStringify(body));
 }
 
 function removeItem(key: string): void {
@@ -92,7 +109,16 @@ function clamp(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v));
 }
 
+const VALID_ART_STYLE_IDS: readonly ArtStyleId[] = [
+  'pixel', 'anime', 'cartoon', 'minimal', 'retro', 'cyberpunk',
+  'lowpoly', 'watercolor', 'chibi', 'isometric', 'silhouette', 'voxel'
+];
+
 export const StorageRepository = {
+  normalizeStyleId(value: unknown): ArtStyleId {
+    return VALID_ART_STYLE_IDS.includes(value as ArtStyleId) ? value as ArtStyleId : 'pixel';
+  },
+
   buildSavePayload(params: {
     slotId: string;
     gameTitle: string;
@@ -108,7 +134,7 @@ export const StorageRepository = {
     worldState?: WorldSaveProgress | null;
   }): SaveSlotData {
     const raw: SaveSlotData = {
-      version: '7.0.0',
+      version: '7.1.0',
       slotId: params.slotId,
       updatedAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
       gameTitle: (params.gameTitle || 'Bowo: Penjaga Cahaya').slice(0, 64),
@@ -124,17 +150,18 @@ export const StorageRepository = {
       checksum: '',
       worldState: params.worldState ?? null
     };
-    raw.checksum = BytecodeVm.computeChecksum(
-      `${raw.version}|${raw.slotId}|${raw.level}|${raw.hp}|${raw.coins}|${raw.shards}|${raw.score}`
-    );
+    raw.checksum = computeFullSaveChecksum(raw);
     return raw;
   },
 
   parseAndMigrateSave(rawJson: string, fallbackSlotId = '1'): ParsedSaveResult {
-    const obj = JSON.parse(rawJson) as Record<string, unknown>;
+    const parsed = JSON.parse(rawJson) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('Save JSON root must be an object.');
+    }
+    const obj = parsed as Record<string, unknown>;
     const ver = typeof obj.version === 'string' ? obj.version : '6.1.0';
-    const migrated = !ver.startsWith('7.');
-    if (migrated) {
+    if (!ver.startsWith('7.')) {
       const chapter = clamp(Number(obj.chapter ?? obj.level ?? 1) || 1, 1, 3);
       const hp = clamp(Number(obj.hp ?? 100) || 100, 0, 100);
       const coins = clamp(Number(obj.coins ?? 0) || 0, 0, 9999);
@@ -157,10 +184,13 @@ export const StorageRepository = {
     }
 
     const decoded = obj as unknown as SaveSlotData;
-    const expected = BytecodeVm.computeChecksum(
+    const isLegacyV70 = ver.startsWith('7.0');
+    const expectedLegacy = BytecodeVm.computeChecksum(
       `${decoded.version}|${decoded.slotId}|${decoded.level}|${decoded.hp}|${decoded.coins}|${decoded.shards}|${decoded.score}`
     );
-    const checksumValid = decoded.checksum === expected;
+    const checksumValid = isLegacyV70
+      ? decoded.checksum === expectedLegacy
+      : decoded.checksum === computeFullSaveChecksum(decoded);
     const clamped: SaveSlotData = {
       ...decoded,
       level: clamp(Number(decoded.level) || 1, 1, 3),
@@ -171,20 +201,43 @@ export const StorageRepository = {
       potions: clamp(Number(decoded.potions) || 0, 0, 9),
       score: Math.max(0, Number(decoded.score) || 0)
     };
+
+    if (isLegacyV70 && checksumValid) {
+      const upgraded = this.buildSavePayload({
+        slotId: clamped.slotId || fallbackSlotId,
+        gameTitle: clamped.gameTitle,
+        level: clamped.level,
+        hp: clamped.hp,
+        energy: clamped.energy,
+        coins: clamped.coins,
+        shards: clamped.shards,
+        score: clamped.score,
+        kills: clamped.kills,
+        potions: clamped.potions,
+        styleId: this.normalizeStyleId(clamped.styleId),
+        worldState: clamped.worldState
+      });
+      return { data: upgraded, migrated: true, checksumValid: true };
+    }
     return { data: clamped, migrated: false, checksumValid };
   },
 
   saveSlotLocal(slotId: string, payload: SaveSlotData): [boolean, number] {
+    if (!/^(auto|[1-3])$/.test(slotId) || payload.slotId !== slotId) return [false, 0];
     const text = JSON.stringify(payload);
-    writeItem(`${KEY_SAVE_PREFIX}${slotId}`, text);
-    return [true, new TextEncoder().encode(text).length];
+    const bytes = new TextEncoder().encode(text).length;
+    if (bytes <= 0 || bytes > 512 * 1024) return [false, 0];
+    const saved = writeItem(`${KEY_SAVE_PREFIX}${slotId}`, text);
+    return [saved, saved ? bytes : 0];
   },
 
   loadSlotLocal(slotId: string): ParsedSaveResult | null {
+    if (!/^(auto|[1-3])$/.test(slotId)) return null;
     const raw = readItem(`${KEY_SAVE_PREFIX}${slotId}`);
     if (!raw) return null;
     try {
-      return this.parseAndMigrateSave(raw, slotId);
+      const parsed = this.parseAndMigrateSave(raw, slotId);
+      return parsed.checksumValid ? parsed : null;
     } catch {
       return null;
     }

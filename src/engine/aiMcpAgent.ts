@@ -106,13 +106,13 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
 ];
 
 export const QOLBU_ENGINE_TOPICS: QolbuEngineTopic[] = [
-  { id: 'gc', title: 'Zero-GC SoA Game Loop', summary: 'Array pre-allocated tanpa alokasi di tengah frame.', detail: 'Mencegah GC pause 150ms di Android RAM 3GB (Itel A70) dengan recycle slot free-list.', tab: 'lab' },
-  { id: 'layers', title: '12-Layer Unified Core', summary: 'Foundation -> Assets -> World -> FD Lite Render -> FSM -> 15Hz AI -> Audio Pool.', detail: 'Menyatukan 54 sistem ringan berstandar AAA ke dalam anggaran <=35 draw call.', tab: 'lab' },
+  { id: 'gc', title: 'Reusable SoA & Buffer Pools', summary: 'Fixed-step loop dengan input dan event buffer yang digunakan ulang.', detail: 'Mengurangi alokasi sementara per frame pada Android low-memory; alokasi dari subsystem lain masih perlu diprofilkan.', tab: 'lab' },
+  { id: 'layers', title: '12-Layer Unified Core', summary: 'Foundation -> Assets -> World -> FD Lite Render -> FSM -> 15Hz AI -> Audio Pool.', detail: 'Menyatukan modul inti dengan target draw call yang harus diverifikasi melalui profiler runtime.', tab: 'lab' },
   { id: 'presets', title: '6 Physics Presets', summary: 'Normal, Bouncy, Heavy, Ghost, Slippery, dan Ball siap pakai 1-tap.', detail: 'Langsung mengisi mass, friction, restitution, gravityScale, linearDamp, isTrigger, & CCD.', tab: 'scene' },
   { id: 'group', title: 'Group Entities & Container', summary: 'Parent-child hierarchy dengan keep-world math.', detail: 'Move/Scale/Rotate Container menggerakkan seluruh child secara proporsional.', tab: 'scene' },
   { id: 'collision', title: 'Collision Shape Editor', summary: 'Box, Circle, dan Polygon interaktif dengan deteksi overlap real-time.', detail: 'Menampilkan status Aman, Dekat <8px, atau Overlap + kedalaman penetrasi px.', tab: 'scene' },
-  { id: 'ai15hz', title: '15Hz Eco AI Decimation', summary: 'AI berpikir tiap 2 frame pada tier Eco — hemat 50% CPU & baterai.', detail: 'Fisika & render tetap halus 30/60 FPS, sementara evaluasi Utility AI/FSM dijalankan di 15Hz.', tab: 'arena' },
-  { id: 'mcp', title: 'Local MCP Hub (16 Tools)', summary: 'Protokol Client -> Server -> Editor Bridge lokal tanpa API key.', detail: 'Menghubungkan agen Qolbu langsung ke Scene, Generator, Lab, Arena AI, dan Export.', tab: 'agent' },
+  { id: 'ai15hz', title: '15Hz Eco AI Decimation', summary: 'AI dievaluasi pada frekuensi 15 Hz di tier Eco untuk mengurangi kerja berulang.', detail: 'Simulasi dan render tetap memakai timestep sendiri; penghematan CPU/baterai aktual wajib diukur pada perangkat.', tab: 'arena' },
+  { id: 'mcp', title: 'Local Tool Bridge (16 Actions)', summary: '16 aksi in-app yang diarahkan ke state editor tanpa panggilan model jarak jauh.', detail: 'MCP network transport dan server eksternal belum diimplementasikan pada workspace ini.', tab: 'agent' },
   { id: 'fsm', title: 'Table-Driven FSM + Spring', summary: '8 pose karakter + 2-bone damped spring untuk jubah Bowo.', detail: 'Menggantikan if/else panjang dengan tabel prioritas + pegas ringan.', tab: 'art' },
   { id: 'security', title: 'IsValidMove Security Guard', summary: 'Tolak koordinat NaN/Infinity dan clamp speed-hack teleportasi.', detail: 'Berjalan di kernel simulasi utama dan Qolbu Arena AI sebelum resolusi batas dunia.', tab: 'lab' },
   { id: 'audio', title: 'Web Audio Synth Pool', summary: 'Musik 3-channel chiptune & spatial pan SFX 0 KB aset eksternal.', detail: 'Otomatis suspend saat aplikasi background dan meredupkan BGM saat efek pukul aktif.', tab: 'generators' },
@@ -121,7 +121,7 @@ export const QOLBU_ENGINE_TOPICS: QolbuEngineTopic[] = [
 ];
 
 export const LOCAL_MCP_TOOLS: McpToolSpec[] = [
-  { id: 'list_tools', name: 'list_tools', desc: 'Tampilkan daftar seluruh 16 tool MCP lokal aktif.', params: '{}' },
+  { id: 'list_tools', name: 'list_tools', desc: 'Tampilkan daftar 16 aksi lokal yang tersedia.', params: '{}' },
   { id: 'explain_engine', name: 'explain_engine', desc: 'Jelaskan layer arsitektur, Zero-GC, atau 15Hz AI.', params: '{ topic: "gc" }' },
   { id: 'guide_player', name: 'guide_player', desc: 'Beri panduan langkah tutorial & hint HP/stuck.', params: '{ step: 1 }' },
   { id: 'create_game', name: 'create_game', desc: 'Buat game baru dari Wizard dan simpan ke Koleksi.', params: '{ genre: "Arena" }' },
@@ -144,6 +144,41 @@ export const STARTER_WIZARD_GAMES: WizardGameSpec[] = [
   { id: 'starter_arena_kala', name: 'Arena Kala Mini', genre: 'Arena', sprite: 'Ksatria Cahaya', characterName: 'Guardian', preset: 'NORMAL', map: 'Arena Qolbu', enemies: 1, items: 3, aiMode: 'Lawan', difficulty: 'Hard', durationSec: 90, createdAt: '2026-01-01T00:00:00Z' },
   { id: 'starter_rpg_fajar', name: 'RPG Desa Fajar', genre: 'RPG', sprite: 'Penjaga Desa', characterName: 'Bowo & Qolbu', preset: 'BOUNCY', map: 'Desa Fajar', enemies: 4, items: 5, aiMode: 'Bareng', difficulty: 'Easy', durationSec: 120, createdAt: '2026-01-01T00:00:00Z' }
 ];
+
+let lastGeneratedForgeSeed = 0;
+
+/**
+ * Explicit seeds make a build reproducible. Normal user builds receive a fresh,
+ * session-unique seed so identical prompts can produce different procedural output.
+ */
+export function createForgeSeed(explicitSeed?: number): number {
+  if (Number.isSafeInteger(explicitSeed) && explicitSeed !== undefined) {
+    return (explicitSeed >>> 0) || 1;
+  }
+
+  if (lastGeneratedForgeSeed === 0) {
+    let entropy = 0;
+    try {
+      const cryptoApi = globalThis.crypto;
+      if (cryptoApi && typeof cryptoApi.getRandomValues === 'function') {
+        const values = new Uint32Array(1);
+        cryptoApi.getRandomValues(values);
+        entropy = values[0] >>> 0;
+      }
+    } catch {
+      // Continue with a non-cryptographic fallback where secure context APIs are unavailable.
+    }
+    if (entropy === 0) {
+      entropy = (Math.floor(Math.random() * 0xffffffff) ^ Date.now()) >>> 0;
+    }
+    lastGeneratedForgeSeed = entropy || 1;
+    return lastGeneratedForgeSeed;
+  }
+
+  lastGeneratedForgeSeed = (lastGeneratedForgeSeed + 1) >>> 0;
+  if (lastGeneratedForgeSeed === 0) lastGeneratedForgeSeed = 1;
+  return lastGeneratedForgeSeed;
+}
 
 export const AiMcpAgent = {
   TUTORIAL_STEPS,
@@ -189,14 +224,11 @@ export const AiMcpAgent = {
       aiMode?: AiPlayMode;
       repoId?: string;
       enginePattern?: EnginePatternId;
+      seed?: number;
     }
   ): InstaplayForgeBundle {
     const cleanPrompt = prompt.trim() || 'Cyber Guardian Lentera Quest';
-    let seed = 707;
-    for (let i = 0; i < cleanPrompt.length; i++) {
-      seed = (Math.imul(31, seed) + cleanPrompt.charCodeAt(i)) | 0;
-    }
-    const positiveSeed = Math.abs(seed % 90000) + 100;
+    const positiveSeed = createForgeSeed(prefs?.seed);
 
     const baseBlueprint = MeshAndBlueprintGenerators.generateCompleteGameBlueprint(
       positiveSeed,
@@ -243,39 +275,39 @@ export const AiMcpAgent = {
 
     const agentSteps: ForgeAgentStepLog[] = [
       {
-        agent: '1. Architect Agent',
+        agent: '1. Architecture Stage',
         role: `${engineRef.name} Router`,
         output: `${engineRef.name} -> ${blueprint.genreId.toUpperCase()} (${blueprint.simKind}) · ${blueprint.renderMode}`,
         passed: true
       },
       {
-        agent: '2. World & Level Agent',
+        agent: '2. World & Level Stage',
         role: 'Chunk & Quest Populator',
-        output: `3 Chapters + ${blueprint.weather} climate · Seed #${positiveSeed}`,
+        output: `Procedural world scaffold · ${blueprint.weather} climate · Seed #${positiveSeed}`,
         passed: true
       },
       {
-        agent: '3. Visual & Rig Agent',
+        agent: '3. Visual & Rig Stage',
         role: 'ArtStyle & 3D-Stack Rig',
         output: `Style=${blueprint.styleId} · Hero=${rig.character.name} (${rig.character.weapon})`,
         passed: true
       },
       {
-        agent: '4. Audio & VFX Agent',
+        agent: '4. Audio & VFX Stage',
         role: 'Web Audio Synth Composer',
         output: `BGM "${track.title}" (${bpm} BPM ${scale}) + ${sfx.name} SFX`,
         passed: true
       },
       {
-        agent: '5. Script & Bytecode Agent',
+        agent: '5. Script & Bytecode Stage',
         role: 'FSM & 16-bit Assembly',
         output: `${blueprint.rules.length} event rules + 8-op bytecode ready`,
         passed: true
       },
       {
-        agent: '6. Itel A70 QA Agent',
-        role: 'Hardware Budget Validator',
-        output: `${blueprint.budgetReport.drawCallsEst} DC <= 35 · ${blueprint.budgetReport.heapMbEst} MB <= 48 MB`,
+        agent: '6. Device Budget Estimate',
+        role: 'Estimated Budget Reporter',
+        output: `Estimated ${blueprint.budgetReport.drawCallsEst} DC · ${blueprint.budgetReport.heapMbEst} MB heap; not a physical-device benchmark`,
         passed: blueprint.budgetReport.passesA70
       }
     ];

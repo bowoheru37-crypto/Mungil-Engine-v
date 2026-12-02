@@ -82,8 +82,8 @@ export function validateClientInput(raw: unknown): NetPlayerInput | null {
   return {
     moveX: Math.min(1, Math.max(-1, mx)),
     moveY: Math.min(1, Math.max(-1, my)),
-    attack: Boolean(obj.attack),
-    dash: Boolean(obj.dash)
+    attack: obj.attack === true,
+    dash: obj.dash === true
   };
 }
 
