@@ -11,7 +11,7 @@ import { SoundEngine } from '../engine/soundEngine';
 import { useEngineStore } from '../state/useEngineStore';
 import { ActionButton } from './ui/Primitives';
 
-function findFirstConnectedGamepad(pads: GamepadList | null): Gamepad | null {
+function findFirstConnectedGamepad(pads: ArrayLike<Gamepad | null> | null): Gamepad | null {
   if (!pads) return null;
   for (let i = 0; i < pads.length; i++) {
     const pad = pads[i];
