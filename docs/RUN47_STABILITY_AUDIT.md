@@ -11,11 +11,11 @@ This change set targets the active React/Vite web workspace. It does not modify 
 
 ## Findings and changes
 
-### Generator repeatability and variation
+### Generator repeatability and prompt fidelity
 
-Finding: runMultiAgentGameForge() derived its seed solely from the normalized prompt, making identical prompts reuse the same seed and therefore the same deterministic procedural path.
+Findings: runMultiAgentGameForge() derived its seed solely from the normalized prompt, making identical prompts reuse the same seed. The blueprint extractor also used positive substring matches, so a negative requirement such as “not 3D” or “voxel art is not used” could still be interpreted as a positive feature.
 
-Change: default generation now uses a fresh browser-crypto seed and increments a session-local seed sequence for subsequent builds. The optional seed preference preserves deterministic replay for debugging, tests, and shared build reproduction. Regression tests cover repeated-prompt variation and explicit-seed replay.
+Changes: default generation now uses a fresh browser-crypto seed and increments a session-local seed sequence for subsequent builds. The optional seed preference preserves deterministic replay. A bounded clause-aware keyword matcher now respects common English/Indonesian prefix and postfix negations, punctuation boundaries and contrast words, and explicit 2D / 2.5D / 3D selection has correct precedence. Regression tests cover repeated-prompt variation, explicit-seed replay, negative features and dimension selection.
 
 Boundary: variation only affects properties actually derived from the seed. It does not make unsupported renderer features, assets, or gameplay systems appear automatically. Explicit user requirements must remain higher priority than random variation; future parser work must continue to pin dimensions explicitly requested by the prompt.
 
@@ -50,6 +50,39 @@ Changes:
 
 Boundary: this multiplayer prototype still has no user authentication or authorization. Room codes are not secrets and must not protect private data or privileged operations. Origin checks mitigate browser-origin abuse but are not a substitute for authentication, TLS, or server-side authorization. Deploy behind HTTPS and configure the exact origin allowlist.
 
+### Save integrity and storage failure reporting
+
+Finding: save version 7.0 used a checksum over only a subset of the save fields, the loader returned checksum-invalid data, and saveSlotLocal reported success even when localStorage.setItem failed or storage was unavailable.
+
+Changes:
+- New saves use version 7.1.0 and a canonical, key-order-independent checksum over the complete payload (including world state, style, kills and consumables).
+- Valid 7.0 saves are migrated to 7.1; legacy checksum compatibility is retained only for that migration path.
+- Invalid checksum saves are rejected by loadSlotLocal and importSaveJson.
+- localStorage writes return actual success/failure; invalid save-slot identifiers and quota/security errors no longer report false success.
+- Save imports remap their checksum to the target format through the version migration path before persistence.
+
+Boundary: this checksum detects accidental corruption and inconsistent data; it is not cryptographic authentication. Local storage is user-controlled and must never be treated as trusted authorization data.
+
+### Runtime idle and allocation pressure
+
+Finding: the game loop kept requesting animation frames while on title, pause, victory and game-over screens, and allocated temporary input/config/event arrays plus Gamepad arrays each frame.
+
+Changes:
+- Playing mode retains requestAnimationFrame; idle screens poll at 10 Hz; hidden documents stop simulation/input polling and back off to 500 ms.
+- The fixed-step simulation accepts a reusable event buffer.
+- Frame config, input and event buffers are reused instead of recreated per frame.
+- Gamepad lookup now scans the GamepadList without Array.from allocation.
+
+Boundary: simulation subsystems and renderers can still allocate. This is allocation reduction, not a zero-allocation or zero-GC guarantee.
+
+### 3D mesh export validity
+
+Finding: generated glTF JSON described a mesh but did not contain valid POSITION accessors, index buffers or buffer views, so it was not a loadable glTF 2.0 geometry asset.
+
+Change: the mesh generator now emits a self-contained glTF 2.0 JSON asset with embedded binary data URI, POSITION and index accessors, buffer views, bounds and a PBR material. A regression test validates the structure and binary lengths.
+
+Boundary: this fixes the mesh file structure only. It does not implement a complete real-time 3D renderer, skeletal animation, texture pipeline, or production GLB export.
+
 ### Bootstrap safety
 
 The React entry point now handles a missing root node with a visible fallback rather than relying on a non-null assertion.
@@ -57,6 +90,9 @@ The React entry point now handles a missing root node with a visible fallback ra
 ## Regression coverage added
 
 - Same prompt -> distinct default seeds and different procedural blueprints.
+- Explicit 2D / 2.5D / 3D and negative camera/style/weather/physics terms are parsed without turning exclusions into positive requirements.
+- Generated glTF 2.0 includes a valid embedded buffer, buffer views, accessors and indexed triangle primitive.
+- Save version 7.1 checksum covers the full payload; valid 7.0 saves migrate; quota failure is surfaced.
 - Explicit seed -> deterministic blueprint, character, track and SFX replay.
 - Movement inputs reject NaN/Infinity and clamp to the unit interval.
 - Attack/dash accept only actual booleans.
