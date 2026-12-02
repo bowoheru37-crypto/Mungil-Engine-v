@@ -82,7 +82,7 @@ export function detectEnginePatternFromPrompt(
   if (hasPositiveKeyword(q, 'cocos') || hasPositiveKeyword(q, 'defense') || hasPositiveKeyword(q, 'tower') || hasPositiveKeyword(q, 'benteng') || hasPositiveKeyword(q, 'bastion')) {
     return 'cocos';
   }
-  if (hasPositiveKeyword(q, 'love2d') || hasPositiveKeyword(q, 'löve') || hasPositiveKeyword(q, 'mode-7') || hasPositiveKeyword(q, 'race') || hasPositiveKeyword(q, 'turbo') || hasPositiveKeyword(q, 'runner')) {
+  if (hasPositiveKeyword(q, 'love2d') || hasPositiveKeyword(q, 'löve') || hasPositiveKeyword(q, 'mode-7') || hasPositiveKeyword(q, 'race') || hasPositiveKeyword(q, 'racing') || hasPositiveKeyword(q, 'racer') || hasPositiveKeyword(q, 'kart') || hasPositiveKeyword(q, 'turbo') || hasPositiveKeyword(q, 'runner')) {
     return 'love2d';
   }
   return 'godot';
