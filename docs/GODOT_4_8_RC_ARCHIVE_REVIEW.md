@@ -81,14 +81,14 @@ Any new generated scene adapter must reconcile the original prompt, enforce excl
 
 - Archive SHA-256 and ZIP CRC: PASS.
 - Source inventory and declared version: inspected.
-- TypeScript regression tests: added; CI result pending.
-- Full repository lint/build: CI result pending.
+- TypeScript regression tests: PASS via GitHub Actions run `46940344273`.
+- Full repository lint/build and PWA validation: PASS via GitHub Actions run `46940344273`.
 - Browser interaction and generated-game export: not yet verified by this patch.
 - Physical Android / itel A70 FPS, memory, heat, battery and ANR profiling: not performed.
 
 ## Next gates
 
-1. Wait for repository CI to complete on the patch branch.
+1. CI passed on patch commit `22851d37c693615cb3dc466550b552bec82e5402` (run `46940344273`).
 2. Run generated-project and editor interaction tests after CI.
 3. Add scene document validation for duplicate IDs, missing parents, cycles, depth, node count and finite transform values.
 4. Add resource lifecycle tests for import, reference, pin, eviction, dispose and failed-load cleanup.
