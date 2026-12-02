@@ -127,10 +127,16 @@ class SoundEngineService {
   suspend(): void {
     this.suspended = true;
     this.stopTracker();
+    if (this.ctx?.state === 'running') {
+      void this.ctx.suspend().catch(() => {});
+    }
   }
 
   resume(): void {
     this.suspended = false;
+    if (this.ctx?.state === 'suspended') {
+      void this.ctx.resume().catch(() => {});
+    }
   }
 
   speakText(text: string, langCode = 'id', pitch = 1, rate = 1): void {
@@ -371,8 +377,9 @@ class SoundEngineService {
       gain.gain.exponentialRampToValueAtTime(0.0001, startTime + durationSec);
 
       const targetOut = this.outBus ?? ctx.destination;
+      let panner: StereoPannerNode | null = null;
       if (pan !== 0 && typeof ctx.createStereoPanner === 'function') {
-        const panner = ctx.createStereoPanner();
+        panner = ctx.createStereoPanner();
         panner.pan.setValueAtTime(pan, startTime);
         osc.connect(gain);
         gain.connect(panner);
@@ -381,6 +388,15 @@ class SoundEngineService {
         osc.connect(gain);
         gain.connect(targetOut);
       }
+      osc.onended = () => {
+        try {
+          osc.disconnect();
+          gain.disconnect();
+          panner?.disconnect();
+        } catch {
+          // Nodes may already have been released by the browser.
+        }
+      };
       osc.start(startTime);
       osc.stop(startTime + durationSec + 0.01);
     } catch {
