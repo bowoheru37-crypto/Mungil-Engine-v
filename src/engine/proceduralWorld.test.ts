@@ -77,3 +77,9 @@ test('excluded gameplay elements are also removed from quest descriptions', () =
   assert.equal(blueprint.levelQuests.some((quest) => /collect|shard|pickup|loot|relic/i.test(quest)), false);
   assert.equal(blueprint.levelQuests.some((quest) => /enemy|defeat|boss|duel|guard|sentinel/i.test(quest)), false);
 });
+
+test('multiple positive world hints follow prompt order rather than catalog order', () => {
+  const world = generateWorldVariation(8, 'desert and forest; arena then dungeon', '2D');
+  assert.equal(world.biome, 'desert');
+  assert.equal(world.mapLayout, 'arena-rings');
+});
