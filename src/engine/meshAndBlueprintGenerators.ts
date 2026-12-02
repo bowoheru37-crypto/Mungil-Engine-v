@@ -26,25 +26,25 @@ function hasPositiveKeyword(text: string, keyword: string): boolean {
     searchFrom = index + keyword.length;
 
     const previous = index > 0 ? text[index - 1] : '';
-    if (previous && /[\\p{L}\\p{N}_]/u.test(previous)) continue;
+    if (previous && /[\p{L}\p{N}_]/u.test(previous)) continue;
 
     const clauseStart = Math.max(
       text.lastIndexOf('.', index), text.lastIndexOf(',', index),
       text.lastIndexOf(';', index), text.lastIndexOf(':', index),
       text.lastIndexOf('!', index), text.lastIndexOf('?', index),
-      text.lastIndexOf('\\n', index)
+      text.lastIndexOf('\n', index)
     ) + 1;
     let before = text.slice(Math.max(clauseStart, index - 64), index);
-    const contrast = /\\b(?:but|however|instead|rather|yet|tetapi|melainkan|namun|sebaliknya)\\b/gi;
+    const contrast = /\b(?:but|however|instead|rather|yet|tetapi|melainkan|namun|sebaliknya)\b/gi;
     let contrastIndex = -1;
     let match: RegExpExecArray | null;
     while ((match = contrast.exec(before)) !== null) contrastIndex = match.index + match[0].length;
     if (contrastIndex >= 0) before = before.slice(contrastIndex);
 
-    if (/\\bnot\\s+only\\s*$/i.test(before)) continue;
-    const prefixNegation = /\\b(?:no|not|without|avoid|avoids|avoiding|exclude|excluded|excluding|disable|disabled|do\\s+not\\s+use|don't\\s+use|bukan|tidak|tanpa|jangan|hindari|dilarang)\\b(?:[\\s-]+[\\p{L}\\p{N}_-]+){0,3}\\s*$/iu.test(before);
+    if (/\bnot\s+only\s*$/i.test(before)) continue;
+    const prefixNegation = /\b(?:no|not|without|avoid|avoids|avoiding|exclude|excluded|excluding|disable|disabled|do\s+not\s+use|don't\s+use|bukan|tidak|tanpa|jangan|hindari|dilarang)\b(?:[\s-]+[\p{L}\p{N}_-]+){0,3}\s*$/iu.test(before);
     const after = text.slice(index + keyword.length, index + keyword.length + 40);
-    const postfixNegation = /^\\s*(?:(?:is|are|was|were|be|being|should\\s+be|must\\s+be)\\s+)?(?:not|never|unnecessary|unneeded|excluded|disabled|dilarang|tidak|bukan)\\b/i.test(after);
+    const postfixNegation = /^\s*(?:(?:is|are|was|were|be|being|should\s+be|must\s+be)\s+)?(?:not|never|unnecessary|unneeded|excluded|disabled|dilarang|tidak|bukan)\b/i.test(after);
     if (!prefixNegation && !postfixNegation) return true;
   }
   return false;
