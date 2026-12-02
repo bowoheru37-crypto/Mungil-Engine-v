@@ -17,19 +17,40 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
+const MAX_CONNECTIONS = 64;
+const MAX_ACTIVE_ROOMS = 16;
+const MAX_WS_BUFFERED_BYTES = 128 * 1024;
+const HEARTBEAT_INTERVAL_MS = 30_000;
+const ALLOWED_WS_ORIGINS = new Set(
+  (process.env.ALLOWED_WS_ORIGINS || '').split(',').map((value) => value.trim()).filter(Boolean)
+);
+
+function isAllowedWebSocketOrigin(origin: string | undefined, host: string | undefined): boolean {
+  if (!IS_PROD) return true;
+  if (!origin || !host) return false;
+  if (ALLOWED_WS_ORIGINS.size > 0) return ALLOWED_WS_ORIGINS.has(origin);
+  try {
+    const parsed = new URL(origin);
+    return parsed.host === host && (parsed.protocol === 'https:' || parsed.protocol === 'http:');
+  } catch {
+    return false;
+  }
+}
 
 interface PeerSession {
   id: string;
   ws: WebSocket;
   roomCode: string | null;
+  alive: boolean;
 }
 
 const rooms = new Map<string, MultiplayerRoomSim>();
 const peers = new Map<WebSocket, PeerSession>();
 
-function getOrCreateRoom(code: string): MultiplayerRoomSim {
+function getOrCreateRoom(code: string): MultiplayerRoomSim | null {
   let room = rooms.get(code);
   if (!room) {
+    if (rooms.size >= MAX_ACTIVE_ROOMS) return null;
     room = new MultiplayerRoomSim(code, 4);
     rooms.set(code, room);
   }
@@ -37,17 +58,27 @@ function getOrCreateRoom(code: string): MultiplayerRoomSim {
 }
 
 function sendJson(ws: WebSocket, msg: ServerToClientMsg): void {
-  if (ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify(msg));
+  if (ws.readyState !== WebSocket.OPEN) return;
+  if (ws.bufferedAmount > MAX_WS_BUFFERED_BYTES) {
+    ws.close(1013, 'Client is not consuming updates');
+    return;
   }
+  ws.send(JSON.stringify(msg), (error) => {
+    if (error) ws.terminate();
+  });
 }
 
 function broadcastRoom(roomCode: string, msg: ServerToClientMsg): void {
   const payload = JSON.stringify(msg);
   peers.forEach((peer) => {
-    if (peer.roomCode === roomCode && peer.ws.readyState === WebSocket.OPEN) {
-      peer.ws.send(payload);
+    if (peer.roomCode !== roomCode || peer.ws.readyState !== WebSocket.OPEN) return;
+    if (peer.ws.bufferedAmount > MAX_WS_BUFFERED_BYTES) {
+      peer.ws.close(1013, 'Client is not consuming updates');
+      return;
     }
+    peer.ws.send(payload, (error) => {
+      if (error) peer.ws.terminate();
+    });
   });
 }
 
@@ -90,19 +121,53 @@ async function startServer(): Promise<void> {
   const wss = new WebSocketServer({
     server,
     path: '/ws/arena',
-    maxPayload: 16 * 1024
+    maxPayload: 4096,
+    verifyClient: (info, done) => {
+      if (peers.size >= MAX_CONNECTIONS) {
+        done(false, 503, 'Server connection limit reached');
+        return;
+      }
+      if (!isAllowedWebSocketOrigin(info.origin, info.req.headers.host)) {
+        done(false, 403, 'WebSocket origin is not allowed');
+        return;
+      }
+      done(true);
+    }
   });
+
+  let tickTimer: ReturnType<typeof setTimeout> | null = null;
+  const tickActiveRooms = () => {
+    tickTimer = null;
+    if (rooms.size === 0) return;
+    rooms.forEach((room, code) => {
+      if (room.playerCount() === 0) {
+        rooms.delete(code);
+        return;
+      }
+      room.step(0.05);
+      broadcastRoom(code, { type: 'state', snapshot: room.toSnapshot() });
+    });
+    if (rooms.size > 0) tickTimer = setTimeout(tickActiveRooms, 50);
+  };
+  const ensureRoomSimulation = () => {
+    if (tickTimer === null) tickTimer = setTimeout(tickActiveRooms, 50);
+  };
 
   wss.on('connection', (ws) => {
     const peerId = `p_${crypto.randomBytes(4).toString('hex')}`;
-    const session: PeerSession = { id: peerId, ws, roomCode: null };
+    const session: PeerSession = { id: peerId, ws, roomCode: null, alive: true };
     peers.set(ws, session);
+    ws.on('pong', () => { session.alive = true; });
+    ws.on('error', () => { ws.terminate(); });
 
     ws.on('message', (rawData) => {
       let parsed: ClientToServerMsg;
       try {
         const text = typeof rawData === 'string' ? rawData : rawData.toString('utf8');
-        if (text.length > 4096) return;
+        if (Buffer.byteLength(text, 'utf8') > 4096) {
+          sendJson(ws, { type: 'error', message: 'Message exceeds the 4 KB limit' });
+          return;
+        }
         parsed = JSON.parse(text) as ClientToServerMsg;
       } catch {
         sendJson(ws, { type: 'error', message: 'Invalid JSON frame' });
@@ -123,17 +188,26 @@ async function startServer(): Promise<void> {
           return;
         }
         if (session.roomCode && session.roomCode !== code) {
-          const oldRoom = rooms.get(session.roomCode);
+          const previousCode = session.roomCode;
+          const oldRoom = rooms.get(previousCode);
           oldRoom?.removePlayer(session.id);
-          if (oldRoom && oldRoom.playerCount() === 0) rooms.delete(session.roomCode);
+          session.roomCode = null;
+          if (oldRoom && oldRoom.playerCount() === 0) rooms.delete(previousCode);
+          else if (oldRoom) broadcastRoom(previousCode, { type: 'state', snapshot: oldRoom.toSnapshot() });
         }
         const room = getOrCreateRoom(code);
+        if (!room) {
+          sendJson(ws, { type: 'error', message: 'Server room capacity reached. Try again later.' });
+          return;
+        }
         const joined = room.addPlayer(session.id, parsed.playerName);
         if (!joined.ok) {
+          if (room.playerCount() === 0) rooms.delete(code);
           sendJson(ws, { type: 'error', message: joined.error || 'Unable to join room' });
           return;
         }
         session.roomCode = code;
+        ensureRoomSimulation();
         const snap = room.toSnapshot();
         sendJson(ws, { type: 'joined', playerId: session.id, roomCode: code, snapshot: snap });
         broadcastRoom(code, { type: 'state', snapshot: snap });
@@ -169,17 +243,18 @@ async function startServer(): Promise<void> {
     });
   });
 
-  // Authoritative 20Hz simulation loop for active multiplayer rooms
-  const tickTimer = setInterval(() => {
-    rooms.forEach((room, code) => {
-      if (room.playerCount() === 0) {
-        rooms.delete(code);
+  // Heartbeat reclaims dead peers; the simulation timer sleeps when no rooms exist.
+  const heartbeatTimer = setInterval(() => {
+    wss.clients.forEach((client) => {
+      const peer = peers.get(client);
+      if (!peer || !peer.alive) {
+        client.terminate();
         return;
       }
-      room.step(0.05);
-      broadcastRoom(code, { type: 'state', snapshot: room.toSnapshot() });
+      peer.alive = false;
+      if (client.readyState === WebSocket.OPEN) client.ping();
     });
-  }, 50);
+  }, HEARTBEAT_INTERVAL_MS);
 
   if (!IS_PROD) {
     const vite = await createViteServer({
@@ -197,7 +272,10 @@ async function startServer(): Promise<void> {
     }
   }
 
-  server.on('close', () => clearInterval(tickTimer));
+  server.on('close', () => {
+    if (tickTimer !== null) clearTimeout(tickTimer);
+    clearInterval(heartbeatTimer);
+  });
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`Mungil Engine server listening on http://0.0.0.0:${PORT}`);
   });
