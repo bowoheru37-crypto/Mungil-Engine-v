@@ -145,6 +145,43 @@ export const STARTER_WIZARD_GAMES: WizardGameSpec[] = [
   { id: 'starter_rpg_fajar', name: 'RPG Desa Fajar', genre: 'RPG', sprite: 'Penjaga Desa', characterName: 'Bowo & Qolbu', preset: 'BOUNCY', map: 'Desa Fajar', enemies: 4, items: 5, aiMode: 'Bareng', difficulty: 'Easy', durationSec: 120, createdAt: '2026-01-01T00:00:00Z' }
 ];
 
+let forgeSeedSequence = 0;
+let lastGeneratedForgeSeed = 0;
+
+/**
+ * Explicit seeds make a build reproducible. Normal user builds receive a fresh,
+ * session-unique seed so identical prompts can produce different procedural output.
+ */
+export function createForgeSeed(explicitSeed?: number): number {
+  if (Number.isSafeInteger(explicitSeed) && explicitSeed !== undefined) {
+    return (explicitSeed >>> 0) || 1;
+  }
+
+  if (lastGeneratedForgeSeed === 0) {
+    let entropy = 0;
+    try {
+      const cryptoApi = globalThis.crypto;
+      if (cryptoApi && typeof cryptoApi.getRandomValues === 'function') {
+        const values = new Uint32Array(1);
+        cryptoApi.getRandomValues(values);
+        entropy = values[0] >>> 0;
+      }
+    } catch {
+      // Continue with a non-cryptographic fallback where secure context APIs are unavailable.
+    }
+    if (entropy === 0) {
+      entropy = (Math.floor(Math.random() * 0xffffffff) ^ Date.now()) >>> 0;
+    }
+    lastGeneratedForgeSeed = entropy || 1;
+    return lastGeneratedForgeSeed;
+  }
+
+  forgeSeedSequence = (forgeSeedSequence + 1) >>> 0;
+  lastGeneratedForgeSeed = (lastGeneratedForgeSeed + 1) >>> 0;
+  if (lastGeneratedForgeSeed === 0) lastGeneratedForgeSeed = 1;
+  return lastGeneratedForgeSeed;
+}
+
 export const AiMcpAgent = {
   TUTORIAL_STEPS,
   QOLBU_ENGINE_TOPICS,
@@ -189,14 +226,11 @@ export const AiMcpAgent = {
       aiMode?: AiPlayMode;
       repoId?: string;
       enginePattern?: EnginePatternId;
+      seed?: number;
     }
   ): InstaplayForgeBundle {
     const cleanPrompt = prompt.trim() || 'Cyber Guardian Lentera Quest';
-    let seed = 707;
-    for (let i = 0; i < cleanPrompt.length; i++) {
-      seed = (Math.imul(31, seed) + cleanPrompt.charCodeAt(i)) | 0;
-    }
-    const positiveSeed = Math.abs(seed % 90000) + 100;
+    const positiveSeed = createForgeSeed(prefs?.seed);
 
     const baseBlueprint = MeshAndBlueprintGenerators.generateCompleteGameBlueprint(
       positiveSeed,
