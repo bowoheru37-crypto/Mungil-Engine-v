@@ -217,7 +217,10 @@ export function quarantineValidateAssetImport(input: QuarantineCheckInput): Quar
     .trim()
     .slice(0, 64) || 'asset';
 
-  const maxBytes = Math.max(1024, input.maxBytes ?? DEFAULT_MAX_IMPORT_BYTES);
+  const requestedMax = typeof input.maxBytes === 'number' && Number.isFinite(input.maxBytes)
+    ? input.maxBytes
+    : DEFAULT_MAX_IMPORT_BYTES;
+  const maxBytes = Math.max(1024, requestedMax);
   const rawText = typeof input.rawText === 'string' ? input.rawText : '';
   const byteLength = new TextEncoder().encode(rawText).length;
 
@@ -327,7 +330,7 @@ export class AssetVaultStore {
   private idbPromise: Promise<IDBDatabase | null> | null = null;
 
   constructor(maxBytes = 2 * 1024 * 1024, dbName = 'mungil_asset_vault_v1') {
-    this.maxBytes = Math.max(4096, maxBytes);
+    this.maxBytes = Number.isFinite(maxBytes) ? Math.max(4096, Math.floor(maxBytes)) : 2 * 1024 * 1024;
     this.dbName = dbName;
   }
 
@@ -466,6 +469,10 @@ export class AssetVaultStore {
     key: string,
     input: QuarantineCheckInput
   ): Promise<{ ok: boolean; evicted: number; check: QuarantineCheckResult }> {
+    if (typeof key !== 'string' || key.length === 0 || key.length > 256) {
+      const check = quarantineValidateAssetImport({ ...input, maxBytes: 0 });
+      return { ok: false, evicted: 0, check: { ...check, accepted: false, reason: 'Invalid asset key (expected 1–256 characters).' } };
+    }
     const check = quarantineValidateAssetImport({ ...input, maxBytes: Math.min(this.maxBytes, input.maxBytes ?? this.maxBytes) });
     if (!check.accepted) {
       return { ok: false, evicted: 0, check };
@@ -504,7 +511,8 @@ export class AssetVaultStore {
 
     const stored = await this.readFromIdb(key);
     if (!stored || stored.key !== key || typeof stored.payload !== 'string' ||
-        typeof stored.kind !== 'string' || typeof stored.bytes !== 'number' ||
+        !['project_json', 'sprite_grid', 'audio_spec', 'save_slot', 'mesh_gltf'].includes(stored.kind) ||
+        typeof stored.bytes !== 'number' ||
         !Number.isFinite(stored.bytes) || stored.bytes < 1 ||
         stored.bytes > this.maxBytes) {
       if (stored) await this.deleteFromIdb(key);
