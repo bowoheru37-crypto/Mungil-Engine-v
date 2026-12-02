@@ -109,7 +109,16 @@ function clamp(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v));
 }
 
+const VALID_ART_STYLE_IDS: readonly ArtStyleId[] = [
+  'pixel', 'anime', 'cartoon', 'minimal', 'retro', 'cyberpunk',
+  'lowpoly', 'watercolor', 'chibi', 'isometric', 'silhouette', 'voxel'
+];
+
 export const StorageRepository = {
+  normalizeStyleId(value: unknown): ArtStyleId {
+    return VALID_ART_STYLE_IDS.includes(value as ArtStyleId) ? value as ArtStyleId : 'pixel';
+  },
+
   buildSavePayload(params: {
     slotId: string;
     gameTitle: string;
@@ -205,7 +214,7 @@ export const StorageRepository = {
         score: clamped.score,
         kills: clamped.kills,
         potions: clamped.potions,
-        styleId: clamped.styleId,
+        styleId: this.normalizeStyleId(clamped.styleId),
         worldState: clamped.worldState
       });
       return { data: upgraded, migrated: true, checksumValid: true };
