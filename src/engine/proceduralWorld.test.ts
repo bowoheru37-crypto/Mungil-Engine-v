@@ -33,3 +33,25 @@ test('enemy and collectible exclusions are recognized independently', () => {
   assert.equal(promptExcludesRole('Platformer with enemies and coins', 'enemy'), false);
   assert.equal(promptExcludesRole('Collect coins and relics', 'pickup'), false);
 });
+
+import { MeshAndBlueprintGenerators } from './meshAndBlueprintGenerators';
+
+test('blueprint carries seeded world recipe without changing explicit dimensions', () => {
+  const first = MeshAndBlueprintGenerators.generateCompleteGameBlueprint(51, '2D forest open world');
+  const replay = MeshAndBlueprintGenerators.generateCompleteGameBlueprint(51, '2D forest open world');
+  assert.deepEqual(first.worldVariation, replay.worldVariation);
+  assert.equal(first.worldVariation.biome, 'forest');
+  assert.equal(first.worldVariation.mapLayout, 'open-chunks');
+  assert.equal(first.renderMode, '2D');
+});
+
+test('explicit enemy and collectible exclusions remove matching prefabs and rules', () => {
+  const blueprint = MeshAndBlueprintGenerators.generateCompleteGameBlueprint(
+    52,
+    '2D puzzle adventure with no enemies and no collectibles'
+  );
+  assert.equal(blueprint.prefabs.some((item) => item.role === 'enemy'), false);
+  assert.equal(blueprint.prefabs.some((item) => item.role === 'pickup'), false);
+  assert.equal(blueprint.rules.some((item) => item.condition === 'enemy_defeated'), false);
+  assert.equal(blueprint.rules.some((item) => item.condition === 'shard_collect'), false);
+});
