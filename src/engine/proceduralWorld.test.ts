@@ -83,3 +83,20 @@ test('multiple positive world hints follow prompt order rather than catalog orde
   assert.equal(world.biome, 'desert');
   assert.equal(world.mapLayout, 'arena-rings');
 });
+
+test('generated tile grid is bounded, rectangular and has a guaranteed spawn-to-goal corridor', () => {
+  const world = generateWorldVariation(908, '2D forest dungeon', '2D');
+  assert.equal(world.tileRows.length, world.heightTiles);
+  assert.ok(world.widthTiles >= 32 && world.widthTiles <= 48);
+  assert.ok(world.heightTiles >= 20 && world.heightTiles <= 32);
+  assert.ok(world.tileRows.every((row) => row.length === world.widthTiles));
+  const spawnRows = world.tileRows.filter((row) => row.includes('S'));
+  const goalRows = world.tileRows.filter((row) => row.includes('G'));
+  assert.equal(spawnRows.length, 1);
+  assert.equal(goalRows.length, 1);
+  const center = world.tileRows[Math.floor(world.heightTiles / 2)];
+  assert.ok(center.startsWith('#S'));
+  assert.ok(center.endsWith('G#'));
+  assert.ok(center.slice(1, -1).split('').every((tile) => tile === '.' || tile === 'S' || tile === 'G'));
+  assert.deepEqual(world.solidTiles, ['#']);
+});
