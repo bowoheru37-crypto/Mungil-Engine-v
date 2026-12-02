@@ -49,7 +49,7 @@ test('save writes report quota failures and reject invalid slot identifiers', ()
       configurable: true,
       value: { ...storage, setItem: () => { throw new Error('quota'); } }
     });
-    assert.equal(StorageRepository.saveSlotLocal('2', makePayload())[0], false);
+    assert.equal(StorageRepository.saveSlotLocal('2', { ...makePayload(), slotId: '2' })[0], false);
   } finally {
     if (original) Object.defineProperty(globalThis, 'localStorage', original);
     else Reflect.deleteProperty(globalThis, 'localStorage');
