@@ -23,7 +23,7 @@ const EngineShellRouter: React.FC = () => {
         : 'Import rejected: file is empty.');
       return;
     }
-    if (file.type && file.type !== 'application/json' && !/\\.json$/i.test(file.name)) {
+    if (file.type && file.type !== 'application/json' && !/\.json$/i.test(file.name)) {
       showBanner('Import rejected: select a JSON save file.');
       return;
     }
