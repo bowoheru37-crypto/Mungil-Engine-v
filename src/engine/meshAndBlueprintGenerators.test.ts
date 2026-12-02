@@ -70,6 +70,18 @@ test('same prompt produces seed-driven blueprint variations and explicit seeds r
   assert.notDeepEqual(first.prefabs, alternate.prefabs);
   assert.notDeepEqual(first.levelQuests, alternate.levelQuests);
   assert.notDeepEqual(first.rules, alternate.rules);
+  assert.notDeepEqual(
+    {
+      map: first.mapLayoutId, tiles: first.tileSetId, music: first.musicMoodId,
+      hud: first.hudPresetId, controls: first.controlPresetId, mechanics: first.mechanicProfileId
+    },
+    {
+      map: alternate.mapLayoutId, tiles: alternate.tileSetId, music: alternate.musicMoodId,
+      hud: alternate.hudPresetId, controls: alternate.controlPresetId, mechanics: alternate.mechanicProfileId
+    }
+  );
+  assert.ok(first.mapLayoutId && first.tileSetId && first.musicMoodId);
+  assert.ok(first.hudPresetId && first.controlPresetId && first.mechanicProfileId);
   assert.equal(first.prefabs.length, 3);
   assert.equal(first.prefabs[0].role, 'player');
   assert.equal(first.prefabs[1].role, 'enemy');
