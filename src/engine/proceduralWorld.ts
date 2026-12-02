@@ -144,7 +144,7 @@ export function promptExcludesRole(prompt: string, role: 'enemy' | 'pickup'): bo
   const terms = role === 'enemy'
     ? '(?:enemies?|mobs?|foes?|monsters?|musuh)'
     : '(?:collectibles?|pickups?|items?|loot|barang|item)';
-  const before = new RegExp('(?:\\b(?:no|without|avoid|exclude|disable|not)\\s+(?:any\\s+)?' + terms + '\\b|\\b(?:tanpa|tidak ada|jangan|hindari|nonaktifkan|hapus)\\s+' + terms + '\\b)', 'i');
+  const before = new RegExp('(?:\\b(?:no|without|avoid|exclude|disable|remove|eliminate|not)\\s+(?:any\\s+)?' + terms + '\\b|\\b(?:tanpa|tidak ada|jangan|hindari|nonaktifkan|hapus)\\s+' + terms + '\\b)', 'i');
   const after = new RegExp('\\b' + terms + '(?:\\s+[a-z-]+){0,2}\\s+(?:are|is|were|was|not|absent|disabled|excluded|tidak ada|dilarang)\\b', 'i');
   return before.test(q) || after.test(q);
 }
