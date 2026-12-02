@@ -674,6 +674,11 @@ export const GameShellScreen: React.FC = () => {
   useEffect(() => {
     return () => {
       if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
+    };
+  }, [photoPreviewUrl]);
+
+  useEffect(() => {
+    return () => {
       if (recordStopTimerRef.current !== null) {
         window.clearTimeout(recordStopTimerRef.current);
         recordStopTimerRef.current = null;
@@ -691,7 +696,7 @@ export const GameShellScreen: React.FC = () => {
         recorderRef.current = null;
       }
     };
-  }, [photoPreviewUrl]);
+  }, []);
 
   const capturePhotoFrame = () => {
     const canvas = canvasRef.current;
