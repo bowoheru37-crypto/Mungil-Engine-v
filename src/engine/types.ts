@@ -523,6 +523,9 @@ export interface GeneratedWorldVariationSpec {
   heightTiles: number;
   tileSize: number;
   landmarks: string[];
+  tileRows: string[];
+  tileLegend: { floor: string; wall: string; hazard: string; decor: string; spawn: string; goal: string };
+  solidTiles: string[];
 }
 
 export interface BlueprintBudgetReport {
