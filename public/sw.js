@@ -60,8 +60,12 @@ async function trimCache(cache) {
 async function fetchAndCache(request, cache) {
   const response = await fetch(request);
   if (isCacheable(response)) {
-    await cache.put(request, response.clone());
-    await trimCache(cache);
+    try {
+      await cache.put(request, response.clone());
+      await trimCache(cache);
+    } catch {
+      // Cache quota/storage failures must not break a successful network response.
+    }
   }
   return response;
 }
@@ -78,8 +82,12 @@ self.addEventListener('fetch', (event) => {
       try {
         const response = await fetch(request);
         if (response.ok) {
-          const cache = await caches.open(CACHE_NAME);
-          await cache.put('/index.html', response.clone());
+          try {
+            const cache = await caches.open(CACHE_NAME);
+            await cache.put('/index.html', response.clone());
+          } catch {
+            // Navigation remains available even when storage is unavailable.
+          }
         }
         return response;
       } catch {
@@ -90,14 +98,18 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (!isStaticRequest(request)) return;
+
+  const cachePromise = caches.open(CACHE_NAME);
+  const refreshPromise = cachePromise.then((cache) => fetchAndCache(request, cache));
+  event.waitUntil(refreshPromise.then(() => undefined).catch(() => undefined));
   event.respondWith((async () => {
-    const cache = await caches.open(CACHE_NAME);
+    const cache = await cachePromise;
     const cached = await cache.match(request);
+    if (cached) return cached;
     try {
-      const response = await fetchAndCache(request, cache);
-      return cached || response;
+      return await refreshPromise;
     } catch {
-      return cached || new Response('', { status: 504, statusText: 'Offline asset unavailable' });
+      return new Response('', { status: 504, statusText: 'Offline asset unavailable' });
     }
   })());
 });
