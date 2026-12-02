@@ -208,35 +208,69 @@ export const SceneHierarchy = {
   ): SceneEntityNode[] {
     const target = entities.find((e) => e.id === id);
     if (!target) return entities;
-    const tx = Math.min(350, Math.max(10, opts.newX ?? target.x));
-    const ty = Math.min(230, Math.max(10, opts.newY ?? target.y));
-    const tsx = Math.min(2.5, Math.max(0.4, opts.newScaleX ?? target.scaleX));
-    const tsy = Math.min(2.5, Math.max(0.4, opts.newScaleY ?? target.scaleY));
-    const trot = opts.newRotDeg ?? target.rotationDeg;
 
-    return entities.map((node) => {
-      if (node.id === id) {
-        return { ...node, x: tx, y: ty, scaleX: tsx, scaleY: tsy, rotationDeg: trot };
-      }
-      if (node.parentId === id) {
-        const rad = (trot * Math.PI) / 180;
-        const cosA = Math.cos(rad);
-        const sinA = Math.sin(rad);
-        const lx = node.localX * tsx;
-        const ly = node.localY * tsy;
-        const wx = Math.min(350, Math.max(10, tx + lx * cosA - ly * sinA));
-        const wy = Math.min(230, Math.max(10, ty + lx * sinA + ly * cosA));
-        return {
-          ...node,
-          x: wx,
-          y: wy,
-          scaleX: node.localScaleX * tsx,
-          scaleY: node.localScaleY * tsy,
-          rotationDeg: node.localRotationDeg + trot
+    // Reject non-finite edits by retaining the previous value. This keeps a
+    // malformed inspector input from poisoning the entire transform subtree.
+    const finiteOr = (value: number | undefined, fallback: number): number =>
+      value !== undefined && Number.isFinite(value) ? value : fallback;
+    const clamp = (value: number, min: number, max: number): number =>
+      Math.min(max, Math.max(min, value));
+
+    const root: SceneEntityNode = {
+      ...target,
+      x: clamp(finiteOr(opts.newX, target.x), 10, 350),
+      y: clamp(finiteOr(opts.newY, target.y), 10, 230),
+      scaleX: clamp(finiteOr(opts.newScaleX, target.scaleX), 0.4, 2.5),
+      scaleY: clamp(finiteOr(opts.newScaleY, target.scaleY), 0.4, 2.5),
+      rotationDeg: finiteOr(opts.newRotDeg, target.rotationDeg)
+    };
+
+    // Build adjacency once, then propagate parent transforms recursively.
+    // The visited set prevents malformed cyclic parent links from looping.
+    const childrenByParent = new Map<string, SceneEntityNode[]>();
+    for (const node of entities) {
+      if (!node.parentId) continue;
+      const siblings = childrenByParent.get(node.parentId);
+      if (siblings) siblings.push(node);
+      else childrenByParent.set(node.parentId, [node]);
+    }
+
+    const updates = new Map<string, SceneEntityNode>([[id, root]]);
+    const visited = new Set<string>([id]);
+    const propagate = (parent: SceneEntityNode): void => {
+      const children = childrenByParent.get(parent.id);
+      if (!children) return;
+
+      const rad = (parent.rotationDeg * Math.PI) / 180;
+      const cosA = Math.cos(rad);
+      const sinA = Math.sin(rad);
+      for (const child of children) {
+        if (visited.has(child.id)) continue;
+        visited.add(child.id);
+
+        const localX = Number.isFinite(child.localX) ? child.localX : 0;
+        const localY = Number.isFinite(child.localY) ? child.localY : 0;
+        const localScaleX = Number.isFinite(child.localScaleX) ? child.localScaleX : 1;
+        const localScaleY = Number.isFinite(child.localScaleY) ? child.localScaleY : 1;
+        const localRotation = Number.isFinite(child.localRotationDeg) ? child.localRotationDeg : 0;
+        const scaledX = localX * parent.scaleX;
+        const scaledY = localY * parent.scaleY;
+
+        const next: SceneEntityNode = {
+          ...child,
+          x: clamp(parent.x + scaledX * cosA - scaledY * sinA, 10, 350),
+          y: clamp(parent.y + scaledX * sinA + scaledY * cosA, 10, 230),
+          scaleX: clamp(localScaleX * parent.scaleX, 0.01, 100),
+          scaleY: clamp(localScaleY * parent.scaleY, 0.01, 100),
+          rotationDeg: localRotation + parent.rotationDeg
         };
+        updates.set(child.id, next);
+        propagate(next);
       }
-      return node;
-    });
+    };
+
+    propagate(root);
+    return entities.map((node) => updates.get(node.id) ?? node);
   },
 
   applyPhysicsPreset(
