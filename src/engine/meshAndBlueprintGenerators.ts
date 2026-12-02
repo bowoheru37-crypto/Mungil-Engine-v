@@ -192,17 +192,52 @@ export const MeshAndBlueprintGenerators = {
       maxY = Math.max(maxY, vertex.y);
       maxZ = Math.max(maxZ, vertex.z);
     }
-    const indices = new Uint16Array(triangles.length * 3);
+    const normals = new Float32Array(vertices.length * 3);
+    const indices = vertices.length > 65_535
+      ? new Uint32Array(triangles.length * 3)
+      : new Uint16Array(triangles.length * 3);
     for (let i = 0; i < triangles.length; i++) {
-      indices[i * 3] = triangles[i].a;
-      indices[i * 3 + 1] = triangles[i].b;
-      indices[i * 3 + 2] = triangles[i].c;
+      const triangle = triangles[i];
+      const ia = triangle.a;
+      const ib = triangle.b;
+      const ic = triangle.c;
+      indices[i * 3] = ia;
+      indices[i * 3 + 1] = ib;
+      indices[i * 3 + 2] = ic;
+      const a = vertices[ia];
+      const b = vertices[ib];
+      const c = vertices[ic];
+      const abx = b.x - a.x;
+      const aby = b.y - a.y;
+      const abz = b.z - a.z;
+      const acx = c.x - a.x;
+      const acy = c.y - a.y;
+      const acz = c.z - a.z;
+      const nx = aby * acz - abz * acy;
+      const ny = abz * acx - abx * acz;
+      const nz = abx * acy - aby * acx;
+      for (const vertexIndex of [ia, ib, ic]) {
+        const offset = vertexIndex * 3;
+        normals[offset] += nx;
+        normals[offset + 1] += ny;
+        normals[offset + 2] += nz;
+      }
+    }
+    for (let i = 0; i < vertices.length; i++) {
+      const offset = i * 3;
+      const length = Math.hypot(normals[offset], normals[offset + 1], normals[offset + 2]) || 1;
+      normals[offset] /= length;
+      normals[offset + 1] /= length;
+      normals[offset + 2] /= length;
     }
     const positionBytes = new Uint8Array(positions.buffer);
+    const normalBytes = new Uint8Array(normals.buffer);
     const indexBytes = new Uint8Array(indices.buffer);
-    const geometryBytes = new Uint8Array(positionBytes.byteLength + indexBytes.byteLength);
+    const indexOffset = positionBytes.byteLength + normalBytes.byteLength;
+    const geometryBytes = new Uint8Array(indexOffset + indexBytes.byteLength);
     geometryBytes.set(positionBytes, 0);
-    geometryBytes.set(indexBytes, positionBytes.byteLength);
+    geometryBytes.set(normalBytes, positionBytes.byteLength);
+    geometryBytes.set(indexBytes, indexOffset);
 
     const gltfJson = JSON.stringify(
       {
@@ -212,7 +247,7 @@ export const MeshAndBlueprintGenerators = {
         nodes: [{ mesh: 0, name: prompt.slice(0, 24) || 'Mungil Procedural Mesh' }],
         meshes: [{
           name: category,
-          primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0, mode: 4 }]
+          primitives: [{ attributes: { POSITION: 0, NORMAL: 1 }, indices: 2, material: 0, mode: 4 }]
         }],
         materials: [{
           name: 'Mungil Procedural Material',
@@ -228,16 +263,18 @@ export const MeshAndBlueprintGenerators = {
         }],
         bufferViews: [
           { buffer: 0, byteOffset: 0, byteLength: positionBytes.byteLength, target: 34962 },
-          { buffer: 0, byteOffset: positionBytes.byteLength, byteLength: indexBytes.byteLength, target: 34963 }
+          { buffer: 0, byteOffset: positionBytes.byteLength, byteLength: normalBytes.byteLength, target: 34962 },
+          { buffer: 0, byteOffset: indexOffset, byteLength: indexBytes.byteLength, target: 34963 }
         ],
         accessors: [
           {
             bufferView: 0, byteOffset: 0, componentType: 5126, count: vertices.length,
             type: 'VEC3', min: [minX, minY, minZ], max: [maxX, maxY, maxZ]
           },
+          { bufferView: 1, byteOffset: 0, componentType: 5126, count: vertices.length, type: 'VEC3' },
           {
-            bufferView: 1, byteOffset: 0, componentType: 5123, count: indices.length,
-            type: 'SCALAR', min: [0], max: [Math.max(0, vertices.length - 1)]
+            bufferView: 2, byteOffset: 0, componentType: indices instanceof Uint32Array ? 5125 : 5123,
+            count: indices.length, type: 'SCALAR', min: [0], max: [Math.max(0, vertices.length - 1)]
           }
         ]
       },
