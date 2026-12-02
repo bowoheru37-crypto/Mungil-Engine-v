@@ -348,6 +348,10 @@ export const MeshAndBlueprintGenerators = {
             ? patternSpec.recommendedRenderMode
             : '2.5D';
 
+    if (renderMode === '2D' && hybridMode === 'hybrid_2_5d_billboard') {
+      perspective = '2d_side_h';
+    }
+
     const physicsMode: PhysicsMode =
       hasPositiveKeyword(q, 'zero-g') || hasPositiveKeyword(q, 'space') || genreId === 'shooter'
         ? 'Zero-G'
