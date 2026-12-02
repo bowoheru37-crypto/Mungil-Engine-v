@@ -388,6 +388,7 @@ class SoundEngineService {
       }
       osc.onended = () => {
         try {
+          osc.onended = null;
           osc.disconnect();
           gain.disconnect();
           panner?.disconnect();
