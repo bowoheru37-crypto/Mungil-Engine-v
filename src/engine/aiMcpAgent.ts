@@ -145,7 +145,6 @@ export const STARTER_WIZARD_GAMES: WizardGameSpec[] = [
   { id: 'starter_rpg_fajar', name: 'RPG Desa Fajar', genre: 'RPG', sprite: 'Penjaga Desa', characterName: 'Bowo & Qolbu', preset: 'BOUNCY', map: 'Desa Fajar', enemies: 4, items: 5, aiMode: 'Bareng', difficulty: 'Easy', durationSec: 120, createdAt: '2026-01-01T00:00:00Z' }
 ];
 
-let forgeSeedSequence = 0;
 let lastGeneratedForgeSeed = 0;
 
 /**
@@ -176,7 +175,6 @@ export function createForgeSeed(explicitSeed?: number): number {
     return lastGeneratedForgeSeed;
   }
 
-  forgeSeedSequence = (forgeSeedSequence + 1) >>> 0;
   lastGeneratedForgeSeed = (lastGeneratedForgeSeed + 1) >>> 0;
   if (lastGeneratedForgeSeed === 0) lastGeneratedForgeSeed = 1;
   return lastGeneratedForgeSeed;
