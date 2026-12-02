@@ -15,3 +15,10 @@ npm run lint
 npm run build
 ```
 
+## Game Forge scope
+
+The current Forge is a deterministic, offline rules pipeline. Its six named stages are orchestration/reporting stages, not autonomous LLM agents, and it makes no remote model or paid API calls. It produces a game blueprint plus procedural asset specifications. The generated bundle can be exported as JSON; complete standalone game assembly and generic website generation remain separate capabilities and must not be inferred from the blueprint alone.
+
+## Verification and platform limits
+
+The production GPU renderer, IndexedDB-backed project storage, and explicit project backup/restore workflow remain future work. Native Android compatibility and physical itel A70 benchmarks require separate validation. Canvas 2D is the compatibility renderer; WebGL2/WebGPU must not be represented as production-ready until implemented and tested.

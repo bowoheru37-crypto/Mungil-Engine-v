@@ -63,10 +63,16 @@ export const DeviceProfiler = {
   detectHardwareTier(): DeviceTierId {
     if (typeof navigator === 'undefined') return 'eco';
     const nav = navigator as Navigator & { deviceMemory?: number };
-    const memGb = nav.deviceMemory ?? 3;
-    const cores = nav.hardwareConcurrency ?? 4;
-    if (memGb <= 3.5 || cores <= 4) return 'eco';
-    if (memGb <= 6) return 'mid';
+    return this.classifyHardwareTier(nav.deviceMemory ?? 3, nav.hardwareConcurrency ?? 4);
+  },
+
+  // Browser deviceMemory is deliberately coarse; treat 4 GB devices as Eco.
+  // This is a conservative profile selector, not a benchmark of physical RAM.
+  classifyHardwareTier(memGb: number, cores: number): DeviceTierId {
+    const safeMemory = Number.isFinite(memGb) && memGb > 0 ? memGb : 3;
+    const safeCores = Number.isFinite(cores) && cores > 0 ? cores : 4;
+    if (safeMemory <= 4 || safeCores <= 4) return 'eco';
+    if (safeMemory <= 6 || safeCores <= 6) return 'mid';
     return 'hd';
   },
 
@@ -117,15 +123,33 @@ export const DeviceProfiler = {
   updateDynamicResolution(
     profile: DeviceProfile,
     frameMs: number,
-    currentScale: number
+    currentScale: number,
+    previousEmaMs = frameMs
   ): DynamicResUpdate {
-    const budgetMs = 1000 / profile.targetFps;
-    let next = currentScale;
-    if (frameMs > budgetMs * 1.18) {
-      next = Math.max(0.6, currentScale - 0.04);
-    } else if (frameMs < budgetMs * 0.78) {
-      next = Math.min(1.0, currentScale + 0.02);
+    const safeFps = Number.isFinite(profile.targetFps) && profile.targetFps > 0
+      ? profile.targetFps
+      : 30;
+    const safeFrameMs = Number.isFinite(frameMs) && frameMs > 0 ? frameMs : 1000 / safeFps;
+    const profileScale = Number.isFinite(profile.dynamicScale) ? profile.dynamicScale : 1;
+    const safeScale = Number.isFinite(currentScale)
+      ? Math.min(1, Math.max(0.6, currentScale))
+      : Math.min(1, Math.max(0.6, profileScale));
+    const safePreviousEma = Number.isFinite(previousEmaMs) && previousEmaMs > 0
+      ? previousEmaMs
+      : safeFrameMs;
+    const emaMs = safePreviousEma + (safeFrameMs - safePreviousEma) * 0.18;
+    const budgetMs = 1000 / safeFps;
+    let nextScale = safeScale;
+
+    // Hysteresis avoids scale oscillation around the frame budget.
+    if (emaMs > budgetMs * 1.08) {
+      nextScale = Math.max(0.6, safeScale - 0.05);
+    } else if (emaMs < budgetMs * 0.72) {
+      nextScale = Math.min(1, safeScale + 0.02);
     }
-    return { nextScale: next, emaMs: frameMs };
+    return {
+      nextScale: Math.round(nextScale * 100) / 100,
+      emaMs
+    };
   }
 };
