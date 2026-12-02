@@ -19,6 +19,12 @@ npm run build
 
 The current Forge is an offline rules pipeline with seeded procedural generation. Its six named stages are orchestration/reporting stages, not autonomous LLM agents, and it makes no remote model or paid API calls. The in-app 16-action tool bridge is not yet a network MCP server or MCP transport. It produces a game blueprint plus procedural asset specifications. The generated bundle can be exported as JSON. Seeded character sprites, music and SFX vary between default builds, while the explicit seed enables reproducible builds. Map/tile/runtime HUD and controller variation are not yet fully wired into a complete playable export. Complete standalone game assembly and generic website generation remain separate capabilities and must not be inferred from the blueprint alone.
 
+## RUN48 seeded world variation
+
+The feature branch `feature/run48-seeded-world-variation` adds a deterministic world-recipe contract to generated blueprints: biome, map layout, tileset, terrain pattern, route pattern, bounded map dimensions and unique landmarks. Explicit biome/layout requirements take priority over seeded variation. Enemy and collectible exclusions are also applied to blueprint prefabs and matching gameplay rules.
+
+This is blueprint-level generation only. A world-to-runtime adapter, complete playable tile/terrain assembly, browser end-to-end validation and physical low-end-device profiling remain separate release gates. See `docs/RUN48_SEEDED_WORLD_VARIATION.md`.
+
 ## Verification and platform limits
 
 The production GPU renderer, IndexedDB-backed project storage, and explicit project backup/restore workflow remain future work. Native Android compatibility and physical itel A70 benchmarks require separate validation. Canvas 2D is the compatibility renderer; WebGL2/WebGPU must not be represented as production-ready until implemented and tested.
