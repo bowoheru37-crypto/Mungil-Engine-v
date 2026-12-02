@@ -381,6 +381,7 @@ export const GameShellScreen: React.FC = () => {
   // Fixed-timestep simulation + canvas draw loop with throttled ~10Hz HUD React sync
   useEffect(() => {
     let rafId = 0;
+    let idleTimer: number | null = null;
     let lastMs = performance.now();
     let lastDrawMs = 0;
     let accum = 0;
@@ -390,6 +391,17 @@ export const GameShellScreen: React.FC = () => {
     let lastHudSig = '';
     let lastStaticDrawSig = '';
     let currentFps = latestStateRef.current.deviceProfile.targetFps;
+
+    const scheduleNextTick = () => {
+      if (document.hidden) {
+        idleTimer = window.setTimeout(() => tick(performance.now()), 500);
+      } else if (latestStateRef.current.shellState === 'PLAYING') {
+        rafId = requestAnimationFrame(tick);
+      } else {
+        // Title, pause and result screens need only low-rate gamepad polling.
+        idleTimer = window.setTimeout(() => tick(performance.now()), 100);
+      }
+    };
 
     const drawCanvas = () => {
       const canvas = canvasRef.current;
@@ -429,6 +441,11 @@ export const GameShellScreen: React.FC = () => {
     };
 
     const tick = (nowMs: number) => {
+      if (document.hidden) {
+        probeRef.current.markPaused();
+        scheduleNextTick();
+        return;
+      }
       const cur = latestStateRef.current;
       const rawDt = Math.min(0.05, Math.max(0, (nowMs - lastMs) / 1000));
       lastMs = nowMs;
@@ -613,11 +630,14 @@ export const GameShellScreen: React.FC = () => {
         }
       }
 
-      rafId = requestAnimationFrame(tick);
+      scheduleNextTick();
     };
 
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
+    scheduleNextTick();
+    return () => {
+      cancelAnimationFrame(rafId);
+      if (idleTimer !== null) window.clearTimeout(idleTimer);
+    };
   }, [activeWorldRef, syncWorldEventsAndHud, showProfiler, markV4Checkpoint, pauseGame, resumeGame, startOrRestartLevel, triggerPotion]);
 
   const capturePhotoFrame = () => {
