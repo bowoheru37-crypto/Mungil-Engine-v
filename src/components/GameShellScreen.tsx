@@ -788,6 +788,7 @@ export const GameShellScreen: React.FC = () => {
       }, 10_000);
     } catch {
       captureStream?.getTracks().forEach((track) => track.stop());
+      if (recorderRef.current?.state === 'inactive') recorderRef.current = null;
       showBanner('Gagal memulai perekaman MediaRecorder canvas.');
     }
   };
