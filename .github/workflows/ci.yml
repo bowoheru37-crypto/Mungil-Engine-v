@@ -7,7 +7,7 @@ on:
     branches: [main]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: mungil-web-ci-${{ github.event.pull_request.number || github.ref }}
@@ -17,27 +17,14 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout PR branch (or pushed ref)
+      - name: Checkout
         uses: actions/checkout@v4
-        with:
-          ref: ${{ github.head_ref || github.ref_name }}
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - name: Regenerate npm lockfile from package manifest
-        run: npm install --package-lock-only --ignore-scripts
-      - name: Commit synchronized npm lockfile
-        run: |
-          if ! git diff --quiet -- package-lock.json; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add package-lock.json
-            git commit -m "chore(deps): sync npm lockfile [skip ci]"
-            git push origin "HEAD:${{ github.head_ref || github.ref_name }}"
-          fi
-      - name: Install dependencies
+      - name: Install locked dependencies
         run: npm ci
       - name: TypeScript validation
         run: npm run lint
