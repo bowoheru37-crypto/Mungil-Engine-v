@@ -2,6 +2,7 @@ import { BytecodeVm } from './bytecodeVm';
 import { ENGINE_REFERENCE_PATTERNS } from './catalogs';
 import { simKindForGenre } from './gameSimulationData';
 import { Space3DConstants } from './qolbuSpace3D';
+import { generateWorldVariation, promptExcludesRole } from './proceduralWorld';
 import {
   AiPlayMode,
   ArtStyleId,
@@ -403,11 +404,17 @@ export const MeshAndBlueprintGenerators = {
           ? 'Salju'
           : 'Cerah';
 
+    const excludesEnemies = promptExcludesRole(prompt, 'enemy');
+    const excludesPickups = promptExcludesRole(prompt, 'pickup');
     const prefabs: BlueprintPrefabSpec[] = [
       { name: 'Hero Bowo Rig', role: 'player', meshCategory: 'character', triCount: 120, collider: 'Capsule/Box' },
       { name: 'Guardian Mob', role: 'enemy', meshCategory: 'prop', triCount: 64, collider: 'Circle' },
       { name: 'Light Relic', role: 'pickup', meshCategory: 'prop', triCount: 24, collider: 'Trigger' }
-    ];
+    ].filter((prefab) =>
+      !(excludesEnemies && prefab.role === 'enemy') &&
+      !(excludesPickups && prefab.role === 'pickup')
+    );
+    const worldVariation = generateWorldVariation(seed, prompt, renderMode);
 
     return {
       seed,
@@ -444,10 +451,14 @@ export const MeshAndBlueprintGenerators = {
                 'Ch 2: Activate Switches & Reflect Bolts',
                 'Ch 3: Defeat Boss Kala & Escape Gate'
               ],
+      worldVariation,
       rules: [
         { id: 'bp_1', condition: 'shard_collect', action: 'score_100', enabled: true },
         { id: 'bp_2', condition: 'enemy_defeated', action: 'heal_10', enabled: true }
-      ],
+      ].filter((rule) =>
+        !(excludesPickups && rule.condition === 'shard_collect') &&
+        !(excludesEnemies && rule.condition === 'enemy_defeated')
+      ),
       budgetReport: {
         targetFps: 30,
         drawCallsEst: enginePattern === 'renpy' || enginePattern === 'love2d' ? 14 : 18,
