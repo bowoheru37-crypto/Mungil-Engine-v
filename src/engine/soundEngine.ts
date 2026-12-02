@@ -133,10 +133,8 @@ class SoundEngineService {
   }
 
   resume(): void {
+    // Defer AudioContext.resume() until a sound is actually requested.
     this.suspended = false;
-    if (this.ctx?.state === 'suspended') {
-      void this.ctx.resume().catch(() => {});
-    }
   }
 
   speakText(text: string, langCode = 'id', pitch = 1, rate = 1): void {
