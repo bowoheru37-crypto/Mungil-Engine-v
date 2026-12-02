@@ -276,7 +276,15 @@ export const GameShellScreen: React.FC = () => {
       probeRef.current.markPaused();
     };
     const onVisibility = () => {
-      if (document.hidden) clearInputs();
+      if (document.hidden) {
+        clearInputs();
+        SoundEngine.suspend();
+      } else {
+        SoundEngine.resume();
+        if (latestStateRef.current.shellState === 'PLAYING') {
+          SoundEngine.startTracker(latestStateRef.current.activeLevel);
+        }
+      }
     };
     window.addEventListener('blur', clearInputs);
     document.addEventListener('visibilitychange', onVisibility);
@@ -663,13 +671,46 @@ export const GameShellScreen: React.FC = () => {
     };
   }, [activeWorldRef, syncWorldEventsAndHud, showProfiler, markV4Checkpoint, pauseGame, resumeGame, startOrRestartLevel, triggerPotion]);
 
+  useEffect(() => {
+    return () => {
+      if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
+      if (recordStopTimerRef.current !== null) {
+        window.clearTimeout(recordStopTimerRef.current);
+        recordStopTimerRef.current = null;
+      }
+      const recorder = recorderRef.current;
+      if (recorder) {
+        recorder.ondataavailable = null;
+        recorder.onstop = null;
+        try {
+          if (recorder.state !== 'inactive') recorder.stop();
+        } catch {
+          // The recorder may already have stopped during unmount.
+        }
+        recorder.stream.getTracks().forEach((track) => track.stop());
+        recorderRef.current = null;
+      }
+    };
+  }, [photoPreviewUrl]);
+
   const capturePhotoFrame = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     pauseGame();
     try {
-      setPhotoPreviewUrl(canvas.toDataURL('image/png'));
-      SoundEngine.playSfx('ui_chime');
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          showBanner('Photo capture unavailable in this browser.');
+          return;
+        }
+        const url = URL.createObjectURL(blob);
+        if (!canvasRef.current) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        setPhotoPreviewUrl(url);
+        SoundEngine.playSfx('ui_chime');
+      }, 'image/png');
     } catch {
       showBanner('Photo capture unavailable in this browser.');
     }
@@ -690,8 +731,10 @@ export const GameShellScreen: React.FC = () => {
       showBanner('Rekam video WebM tidak didukung di browser ini — gunakan Photo PNG.');
       return;
     }
+    let captureStream: MediaStream | null = null;
     try {
       const stream = canvas.captureStream(30);
+      captureStream = stream;
       const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
         ? 'video/webm;codecs=vp9'
         : MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
@@ -723,6 +766,8 @@ export const GameShellScreen: React.FC = () => {
           setShowClipPreview(true);
           showBanner(`Clip WebM selesai (${sizeKb} KB · ${durationSec} dtk)!`);
         }
+        stream.getTracks().forEach((track) => track.stop());
+        if (recorderRef.current === rec) recorderRef.current = null;
         setRecordingClip(false);
       };
       recorderRef.current = rec;
@@ -737,6 +782,7 @@ export const GameShellScreen: React.FC = () => {
         }
       }, 10_000);
     } catch {
+      captureStream?.getTracks().forEach((track) => track.stop());
       showBanner('Gagal memulai perekaman MediaRecorder canvas.');
     }
   };
