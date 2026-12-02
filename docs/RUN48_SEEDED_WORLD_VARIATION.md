@@ -16,7 +16,10 @@ This patch adds a deterministic world-recipe contract to the existing React/Vite
 - Explicit biome and layout phrases take precedence over seeded creative choices. Unspecified world attributes vary with the seed.
 - Integrated the world recipe into `generateCompleteGameBlueprint`.
 - Added role-level prompt exclusion checks. Explicit enemy exclusions remove enemy prefabs and enemy-defeated rules; explicit collectible exclusions remove pickup prefabs and shard-collection rules.
-- Added tests for deterministic replay, different-seed variation, explicit biome/layout precedence, 2D/2.5D contract preservation, and enemy/collectible exclusions.
+- Added multiple seeded tileset variants per biome and bounded map/terrain/route variation.
+- Added negation-aware biome/layout extraction so a negative world phrase does not become a positive requirement.
+- Filtered excluded enemy/pickup roles from prefabs, matching gameplay rules and conflicting quest descriptions.
+- Added tests for deterministic replay, different-seed variation, explicit biome/layout precedence, tile diversity, negative world phrases, 2D/2.5D contract preservation, and enemy/collectible exclusions.
 
 ## Important boundary
 
@@ -35,6 +38,10 @@ CI must run the repository's existing Node 22 workflow:
 
 Do not claim a test/build gate passed until the workflow reports success. No physical itel A70 thermal, battery, memory or sustained-FPS result is claimed by this patch.
 
+## Local AI knowledge governance
+
+The safe discovery, deduplication, license-provenance, claim-extraction, capability-mapping, sandbox, validation and promotion workflow is documented in `docs/LOCAL_AI_KNOWLEDGE_GOVERNANCE.md`. It deliberately separates retrieval-based knowledge updates from model training and from unattended code modification. The current website Forge remains an offline rules pipeline; no autonomous web crawler, self-training model or remote MCP service is claimed.
+
 ## Curated technical references
 
 ### Scene, gameplay and rendering architecture
@@ -46,6 +53,11 @@ Do not claim a test/build gate passed until the workflow reports success. No phy
 ### Asset and 3D interchange
 - Khronos glTF 2.0 specification: https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html
 - Khronos glTF registry and extension registry: https://registry.khronos.org/glTF/
+- Kenney CC0 asset license FAQ: https://kenney.nl/support
+- Poly Haven CC0 license: https://polyhaven.com/license
+- ambientCG CC0 license: https://docs.ambientcg.com/license/
+- OpenGameArt license FAQ: https://opengameart.org/content/faq
+- MDN AudioContext suspend/resume/close: https://developer.mozilla.org/en-US/docs/Web/API/AudioContext/suspend
 
 ### Security, storage and network
 - OWASP HTML5 Security Cheat Sheet: https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html
