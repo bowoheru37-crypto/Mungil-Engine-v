@@ -11,6 +11,15 @@ import { SoundEngine } from '../engine/soundEngine';
 import { useEngineStore } from '../state/useEngineStore';
 import { ActionButton } from './ui/Primitives';
 
+function findFirstConnectedGamepad(pads: ArrayLike<Gamepad | null> | null): Gamepad | null {
+  if (!pads) return null;
+  for (let i = 0; i < pads.length; i++) {
+    const pad = pads[i];
+    if (pad?.connected) return pad;
+  }
+  return null;
+}
+
 const VirtualJoystick: React.FC<{
   diameterPx: number;
   deadzone: number;
@@ -212,7 +221,7 @@ export const GameShellScreen: React.FC = () => {
     const syncConnected = () => {
       if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') return;
       const pads = navigator.getGamepads();
-      const first = pads ? Array.from(pads).find((p) => p && p.connected) : null;
+      const first = findFirstConnectedGamepad(pads);
       if (first) {
         setGamepadInfo({ connected: true, name: first.id || 'Gamepad' });
         markV4Checkpoint('gamepad', true);
@@ -267,7 +276,15 @@ export const GameShellScreen: React.FC = () => {
       probeRef.current.markPaused();
     };
     const onVisibility = () => {
-      if (document.hidden) clearInputs();
+      if (document.hidden) {
+        clearInputs();
+        SoundEngine.suspend();
+      } else {
+        SoundEngine.resume();
+        if (latestStateRef.current.shellState === 'PLAYING') {
+          SoundEngine.startTracker(latestStateRef.current.activeLevel);
+        }
+      }
     };
     window.addEventListener('blur', clearInputs);
     document.addEventListener('visibilitychange', onVisibility);
@@ -381,6 +398,7 @@ export const GameShellScreen: React.FC = () => {
   // Fixed-timestep simulation + canvas draw loop with throttled ~10Hz HUD React sync
   useEffect(() => {
     let rafId = 0;
+    let idleTimer: number | null = null;
     let lastMs = performance.now();
     let lastDrawMs = 0;
     let accum = 0;
@@ -390,6 +408,34 @@ export const GameShellScreen: React.FC = () => {
     let lastHudSig = '';
     let lastStaticDrawSig = '';
     let currentFps = latestStateRef.current.deviceProfile.targetFps;
+    const cfg: SimConfig = {
+      physicsMode: latestStateRef.current.physicsMode,
+      renderMode: latestStateRef.current.renderMode,
+      weather: latestStateRef.current.weather,
+      practiceMode: latestStateRef.current.practiceMode,
+      speedMul: latestStateRef.current.speedMul,
+      gravityMul: latestStateRef.current.gravityMul,
+      eventRules: latestStateRef.current.eventRules,
+      editorConfig: latestStateRef.current.editorConfig
+    };
+    const input: SimInput = {
+      moveX: 0, moveY: 0, jumpPressed: false, jumpHeld: false,
+      attackPressed: false, dashPressed: false, burstPressed: false,
+      p2MoveX: 0, p2MoveY: 0, p2AttackPressed: false, p2DashPressed: false
+    };
+    const allEvents: SimEvent[] = [];
+    const stepEvents: SimEvent[] = [];
+
+    const scheduleNextTick = () => {
+      if (document.hidden) {
+        idleTimer = window.setTimeout(() => tick(performance.now()), 500);
+      } else if (latestStateRef.current.shellState === 'PLAYING') {
+        rafId = requestAnimationFrame(tick);
+      } else {
+        // Title, pause and result screens need only low-rate gamepad polling.
+        idleTimer = window.setTimeout(() => tick(performance.now()), 100);
+      }
+    };
 
     const drawCanvas = () => {
       const canvas = canvasRef.current;
@@ -429,6 +475,11 @@ export const GameShellScreen: React.FC = () => {
     };
 
     const tick = (nowMs: number) => {
+      if (document.hidden) {
+        probeRef.current.markPaused();
+        scheduleNextTick();
+        return;
+      }
       const cur = latestStateRef.current;
       const rawDt = Math.min(0.05, Math.max(0, (nowMs - lastMs) / 1000));
       lastMs = nowMs;
@@ -450,24 +501,22 @@ export const GameShellScreen: React.FC = () => {
           }
         }
 
-        const cfg: SimConfig = {
-          physicsMode: cur.physicsMode,
-          renderMode: cur.renderMode,
-          weather: cur.weather,
-          practiceMode: cur.practiceMode,
-          speedMul: cur.speedMul,
-          gravityMul: cur.gravityMul,
-          eventRules: cur.eventRules,
-          editorConfig: cur.editorConfig
-        };
+        cfg.physicsMode = cur.physicsMode;
+        cfg.renderMode = cur.renderMode;
+        cfg.weather = cur.weather;
+        cfg.practiceMode = cur.practiceMode;
+        cfg.speedMul = cur.speedMul;
+        cfg.gravityMul = cur.gravityMul;
+        cfg.eventRules = cur.eventRules;
+        cfg.editorConfig = cur.editorConfig;
 
         let steps = 0;
-        const allEvents: SimEvent[] = [];
+        allEvents.length = 0;
 
         // Poll standard HTML5 Gamepad controller (A=Jump, B=Atk, X=Dash, Y=Pause, Start=Start/Resume)
         if (cur.editorConfig.io.autoPollGamepad && typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function') {
           const pads = navigator.getGamepads();
-          const gp = pads ? Array.from(pads).find((p) => p && p.connected) : null;
+          const gp = findFirstConnectedGamepad(pads);
           if (gp) {
             const dz = cur.editorConfig.io.gamepadDeadzone ?? cur.touchConfig.deadzone;
             const dpadX = (gp.buttons[15]?.pressed ? 1 : 0) - (gp.buttons[14]?.pressed ? 1 : 0);
@@ -544,19 +593,17 @@ export const GameShellScreen: React.FC = () => {
           const p2mx = Math.abs(p2kx) > 0 ? p2kx : p2TouchMoveRef.current.x;
           const p2my = Math.abs(p2ky) > 0 ? p2ky : p2TouchMoveRef.current.y;
 
-          const input: SimInput = {
-            moveX: mx,
-            moveY: my,
-            jumpPressed: queuedRef.current.jumpPressed,
-            jumpHeld: queuedRef.current.jumpHoldFrames > 0,
-            attackPressed: queuedRef.current.attackPressed,
-            dashPressed: queuedRef.current.dashPressed,
-            burstPressed: queuedRef.current.burstPressed,
-            p2MoveX: p2mx,
-            p2MoveY: p2my,
-            p2AttackPressed: queuedRef.current.p2AttackPressed,
-            p2DashPressed: queuedRef.current.p2DashPressed
-          };
+          input.moveX = mx;
+          input.moveY = my;
+          input.jumpPressed = queuedRef.current.jumpPressed;
+          input.jumpHeld = queuedRef.current.jumpHoldFrames > 0;
+          input.attackPressed = queuedRef.current.attackPressed;
+          input.dashPressed = queuedRef.current.dashPressed;
+          input.burstPressed = queuedRef.current.burstPressed;
+          input.p2MoveX = p2mx;
+          input.p2MoveY = p2my;
+          input.p2AttackPressed = queuedRef.current.p2AttackPressed;
+          input.p2DashPressed = queuedRef.current.p2DashPressed;
           queuedRef.current.jumpPressed = false;
           if (queuedRef.current.jumpHoldFrames > 0) queuedRef.current.jumpHoldFrames--;
           queuedRef.current.attackPressed = false;
@@ -565,9 +612,10 @@ export const GameShellScreen: React.FC = () => {
           queuedRef.current.p2AttackPressed = false;
           queuedRef.current.p2DashPressed = false;
 
-          allEvents.push(
-            ...GameSimulation.stepGameWorld(activeWorldRef.current, input, fixedDt, cfg, cur.aiMode)
-          );
+          GameSimulation.stepGameWorld(activeWorldRef.current, input, fixedDt, cfg, cur.aiMode, stepEvents);
+          for (let eventIndex = 0; eventIndex < stepEvents.length; eventIndex++) {
+            allEvents.push(stepEvents[eventIndex]);
+          }
           accum -= fixedDt;
           steps++;
         }
@@ -589,7 +637,7 @@ export const GameShellScreen: React.FC = () => {
         // Also allow Gamepad Y/Start when paused or on title screen
         if (typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function') {
           const pads = navigator.getGamepads();
-          const gp = pads ? Array.from(pads).find((p) => p && p.connected) : null;
+          const gp = findFirstConnectedGamepad(pads);
           if (gp) {
             const startDown = Boolean(gp.buttons[9]?.pressed);
             const yDown = Boolean(gp.buttons[3]?.pressed);
@@ -613,20 +661,61 @@ export const GameShellScreen: React.FC = () => {
         }
       }
 
-      rafId = requestAnimationFrame(tick);
+      scheduleNextTick();
     };
 
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
+    scheduleNextTick();
+    return () => {
+      cancelAnimationFrame(rafId);
+      if (idleTimer !== null) window.clearTimeout(idleTimer);
+    };
   }, [activeWorldRef, syncWorldEventsAndHud, showProfiler, markV4Checkpoint, pauseGame, resumeGame, startOrRestartLevel, triggerPotion]);
+
+  useEffect(() => {
+    return () => {
+      if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
+    };
+  }, [photoPreviewUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (recordStopTimerRef.current !== null) {
+        window.clearTimeout(recordStopTimerRef.current);
+        recordStopTimerRef.current = null;
+      }
+      const recorder = recorderRef.current;
+      if (recorder) {
+        recorder.ondataavailable = null;
+        recorder.onstop = null;
+        try {
+          if (recorder.state !== 'inactive') recorder.stop();
+        } catch {
+          // The recorder may already have stopped during unmount.
+        }
+        recorder.stream.getTracks().forEach((track) => track.stop());
+        recorderRef.current = null;
+      }
+    };
+  }, []);
 
   const capturePhotoFrame = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     pauseGame();
     try {
-      setPhotoPreviewUrl(canvas.toDataURL('image/png'));
-      SoundEngine.playSfx('ui_chime');
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          showBanner('Photo capture unavailable in this browser.');
+          return;
+        }
+        const url = URL.createObjectURL(blob);
+        if (!canvasRef.current) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        setPhotoPreviewUrl(url);
+        SoundEngine.playSfx('ui_chime');
+      }, 'image/png');
     } catch {
       showBanner('Photo capture unavailable in this browser.');
     }
@@ -647,8 +736,10 @@ export const GameShellScreen: React.FC = () => {
       showBanner('Rekam video WebM tidak didukung di browser ini — gunakan Photo PNG.');
       return;
     }
+    let captureStream: MediaStream | null = null;
     try {
       const stream = canvas.captureStream(30);
+      captureStream = stream;
       const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
         ? 'video/webm;codecs=vp9'
         : MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
@@ -680,6 +771,8 @@ export const GameShellScreen: React.FC = () => {
           setShowClipPreview(true);
           showBanner(`Clip WebM selesai (${sizeKb} KB · ${durationSec} dtk)!`);
         }
+        stream.getTracks().forEach((track) => track.stop());
+        if (recorderRef.current === rec) recorderRef.current = null;
         setRecordingClip(false);
       };
       recorderRef.current = rec;
@@ -694,6 +787,8 @@ export const GameShellScreen: React.FC = () => {
         }
       }, 10_000);
     } catch {
+      captureStream?.getTracks().forEach((track) => track.stop());
+      if (recorderRef.current?.state === 'inactive') recorderRef.current = null;
       showBanner('Gagal memulai perekaman MediaRecorder canvas.');
     }
   };
