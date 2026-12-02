@@ -1105,7 +1105,21 @@ export const EngineStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
       if (!parsed.checksumValid) {
         return 'Import rejected: save checksum does not match the payload.';
       }
-      const [saved] = StorageRepository.saveSlotLocal('1', parsed.data);
+      const imported = StorageRepository.buildSavePayload({
+        slotId: '1',
+        gameTitle: parsed.data.gameTitle,
+        level: parsed.data.level,
+        hp: parsed.data.hp,
+        energy: parsed.data.energy,
+        coins: parsed.data.coins,
+        shards: parsed.data.shards,
+        score: parsed.data.score,
+        kills: parsed.data.kills,
+        potions: parsed.data.potions,
+        styleId: parsed.data.styleId,
+        worldState: parsed.data.worldState
+      });
+      const [saved] = StorageRepository.saveSlotLocal('1', imported);
       if (!saved) {
         return 'Import failed: browser storage is unavailable or its quota is full.';
       }
