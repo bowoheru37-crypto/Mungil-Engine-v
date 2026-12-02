@@ -214,14 +214,16 @@ export const StorageRepository = {
   },
 
   saveSlotLocal(slotId: string, payload: SaveSlotData): [boolean, number] {
-    if (!/^(auto|[1-3])$/.test(slotId)) return [false, 0];
+    if (!/^(auto|[1-3])$/.test(slotId) || payload.slotId !== slotId) return [false, 0];
     const text = JSON.stringify(payload);
     const bytes = new TextEncoder().encode(text).length;
+    if (bytes <= 0 || bytes > 512 * 1024) return [false, 0];
     const saved = writeItem(`${KEY_SAVE_PREFIX}${slotId}`, text);
     return [saved, saved ? bytes : 0];
   },
 
   loadSlotLocal(slotId: string): ParsedSaveResult | null {
+    if (!/^(auto|[1-3])$/.test(slotId)) return null;
     const raw = readItem(`${KEY_SAVE_PREFIX}${slotId}`);
     if (!raw) return null;
     try {
