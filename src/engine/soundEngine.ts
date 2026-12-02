@@ -11,6 +11,31 @@ export interface LevelTrackConfig {
   perc: number[];
 }
 
+export function sanitizeGeneratedTrackSpec(spec: GeneratedTrackSpec): LevelTrackConfig | null {
+  if (!spec || typeof spec !== 'object') return null;
+  const validNotes = (values: unknown): values is number[] =>
+    Array.isArray(values) && values.length > 0 && values.length <= 64 &&
+    values.every((value) => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 20000);
+  const validPerc = (values: unknown): values is number[] =>
+    Array.isArray(values) && values.length > 0 && values.length <= 64 &&
+    values.every((value) => Number.isInteger(value) && value >= 0 && value <= 2);
+  if (!Number.isFinite(spec.bpm) || spec.bpm < 40 || spec.bpm > 240 ||
+      !validNotes(spec.leadNotes) || !validNotes(spec.bassNotes) || !validPerc(spec.percHits)) {
+    return null;
+  }
+  const scale = typeof spec.scale === 'string' ? spec.scale : '';
+  return {
+    level: 1,
+    title: typeof spec.title === 'string' ? spec.title.slice(0, 80) : 'Custom Track',
+    bpm: spec.bpm,
+    leadWave: scale === 'phrygian' ? 'sawtooth' : scale === 'dorian' ? 'square' : 'triangle',
+    bassWave: 'triangle',
+    lead: spec.leadNotes.slice(),
+    bass: spec.bassNotes.slice(),
+    perc: spec.percHits.slice()
+  };
+}
+
 export const LEVEL_TRACKS: Record<number, LevelTrackConfig> = {
   1: {
     level: 1,
@@ -67,7 +92,13 @@ class SoundEngineService {
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return null;
-      this.ctx = new AudioCtx();
+      try {
+        this.ctx = new AudioCtx();
+      } catch {
+        this.ctx = null;
+        this.outBus = null;
+        return null;
+      }
       try {
         const dry = this.ctx.createGain();
         dry.gain.value = 1.0;
@@ -119,7 +150,7 @@ class SoundEngineService {
     if (typeof opts.sfxVolume === 'number' && Number.isFinite(opts.sfxVolume)) {
       this.sfxVolume = Math.min(1, Math.max(0, opts.sfxVolume));
     }
-    if (opts.preferredWave) {
+    if (opts.preferredWave && ['sine', 'square', 'sawtooth', 'triangle'].includes(opts.preferredWave)) {
       this.preferredWave = opts.preferredWave;
     }
   }
@@ -139,12 +170,14 @@ class SoundEngineService {
 
   speakText(text: string, langCode = 'id', pitch = 1, rate = 1): void {
     if (this.muted || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (typeof text !== 'string' || text.length === 0) return;
     try {
       window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.lang = langCode === 'id' ? 'id-ID' : langCode;
-      utter.pitch = Math.min(1.6, Math.max(0.6, pitch));
-      utter.rate = Math.min(1.6, Math.max(0.6, rate));
+      const utter = new SpeechSynthesisUtterance(text.slice(0, 500));
+      const safeLang = typeof langCode === 'string' && /^[a-z]{2}(-[A-Z]{2})?$/.test(langCode) ? langCode : 'id';
+      utter.lang = safeLang === 'id' ? 'id-ID' : safeLang;
+      utter.pitch = Number.isFinite(pitch) ? Math.min(1.6, Math.max(0.6, pitch)) : 1;
+      utter.rate = Number.isFinite(rate) ? Math.min(1.6, Math.max(0.6, rate)) : 1;
       window.speechSynthesis.speak(utter);
     } catch {
       // Speech synthesis optional on restricted browsers
@@ -163,17 +196,10 @@ class SoundEngineService {
   }
 
   playCustomTrack(spec: GeneratedTrackSpec): void {
+    const safeTrack = sanitizeGeneratedTrackSpec(spec);
+    if (!safeTrack) return;
     this.stopTracker();
-    this.customTrack = {
-      level: 1,
-      title: spec.title,
-      bpm: spec.bpm,
-      leadWave: spec.scale === 'phrygian' ? 'sawtooth' : spec.scale === 'dorian' ? 'square' : 'triangle',
-      bassWave: 'triangle',
-      lead: spec.leadNotes,
-      bass: spec.bassNotes,
-      perc: spec.percHits
-    };
+    this.customTrack = safeTrack;
     if (!this.muted && this.bgmEnabled && !this.suspended) {
       this.launchTrackerLoop();
     }
@@ -239,13 +265,11 @@ class SoundEngineService {
     const wave = (['sine', 'square', 'sawtooth', 'triangle'].includes(spec.wave)
       ? spec.wave
       : 'triangle') as OscillatorType;
-    this.playTone(
-      Math.max(40, spec.freqStart),
-      Math.max(35, spec.freqEnd),
-      Math.min(0.5, Math.max(0.03, spec.durationSec)),
-      wave,
-      Math.min(0.35, Math.max(0.05, spec.volume))
-    );
+    const start = Number.isFinite(spec.freqStart) ? Math.min(12000, Math.max(40, spec.freqStart)) : 440;
+    const end = Number.isFinite(spec.freqEnd) ? Math.min(12000, Math.max(35, spec.freqEnd)) : 220;
+    const duration = Number.isFinite(spec.durationSec) ? Math.min(0.5, Math.max(0.03, spec.durationSec)) : 0.1;
+    const volume = Number.isFinite(spec.volume) ? Math.min(0.35, Math.max(0.05, spec.volume)) : 0.1;
+    this.playTone(start, end, duration, wave, volume);
   }
 
   playSfx(kind: string, panOffsetX = 0): void {
