@@ -30,6 +30,11 @@ function isStaticRequest(request) {
 
 function isCacheable(response) {
   if (!response || !response.ok || response.type === 'opaque') return false;
+  try {
+    if (response.url && new URL(response.url).origin !== self.location.origin) return false;
+  } catch {
+    return false;
+  }
   const cacheControl = response.headers.get('cache-control') || '';
   if (/no-store|private/i.test(cacheControl)) return false;
   const rawLength = response.headers.get('content-length');
@@ -40,19 +45,26 @@ function isCacheable(response) {
 
 async function trimCache(cache) {
   const requests = await cache.keys();
-  const entries = await Promise.all(requests.map(async (request) => {
+  const entries = [];
+  let totalBytes = 0;
+
+  // Read cache metadata sequentially to avoid allocating many response clones at once.
+  for (const request of requests) {
     const response = await cache.match(request);
     const rawLength = response?.headers.get('content-length');
-    const length = Number(rawLength);
-    return { request, bytes: Number.isFinite(length) && length > 0 ? length : 256 * 1024 };
-  }));
+    const parsedLength = rawLength ? Number(rawLength) : 0;
+    const bytes = Number.isFinite(parsedLength) && parsedLength > 0
+      ? Math.min(parsedLength, MAX_ASSET_BYTES)
+      : 256 * 1024;
+    entries.push({ request, bytes });
+    totalBytes += bytes;
+  }
 
-  let totalBytes = entries.reduce((sum, entry) => sum + entry.bytes, 0);
   let removeCount = Math.max(0, entries.length - MAX_CACHE_ENTRIES);
   for (const entry of entries) {
     if (removeCount === 0 && totalBytes <= MAX_CACHE_BYTES) break;
     await cache.delete(entry.request);
-    totalBytes -= entry.bytes;
+    totalBytes = Math.max(0, totalBytes - entry.bytes);
     if (removeCount > 0) removeCount--;
   }
 }
@@ -81,10 +93,11 @@ self.addEventListener('fetch', (event) => {
     event.respondWith((async () => {
       try {
         const response = await fetch(request);
-        if (response.ok) {
+        if (isCacheable(response)) {
           try {
             const cache = await caches.open(CACHE_NAME);
             await cache.put('/index.html', response.clone());
+            await trimCache(cache);
           } catch {
             // Navigation remains available even when storage is unavailable.
           }
@@ -99,17 +112,20 @@ self.addEventListener('fetch', (event) => {
 
   if (!isStaticRequest(request)) return;
 
-  const cachePromise = caches.open(CACHE_NAME);
-  const refreshPromise = cachePromise.then((cache) => fetchAndCache(request, cache));
-  event.waitUntil(refreshPromise.then(() => undefined).catch(() => undefined));
+  // Cache-first avoids a network request on every cached asset read, reducing
+  // mobile radio wakeups, background CPU work and unnecessary battery/thermal load.
   event.respondWith((async () => {
-    const cache = await cachePromise;
-    const cached = await cache.match(request);
-    if (cached) return cached;
     try {
-      return await refreshPromise;
+      const cache = await caches.open(CACHE_NAME);
+      const cached = await cache.match(request);
+      if (cached) return cached;
+      return await fetchAndCache(request, cache);
     } catch {
-      return new Response('', { status: 504, statusText: 'Offline asset unavailable' });
+      try {
+        return await fetch(request);
+      } catch {
+        return new Response('', { status: 504, statusText: 'Offline asset unavailable' });
+      }
     }
   })());
 });
