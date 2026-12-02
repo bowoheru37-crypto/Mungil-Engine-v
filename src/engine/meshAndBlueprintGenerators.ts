@@ -44,7 +44,7 @@ function hasPositiveKeyword(text: string, keyword: string): boolean {
     if (/\bnot\s+only\s*$/i.test(before)) continue;
     const prefixNegation = /\b(?:no|not|without|avoid|avoids|avoiding|exclude|excluded|excluding|disable|disabled|do\s+not\s+use|don't\s+use|bukan|tidak|tanpa|jangan|hindari|dilarang)\b(?:[\s-]+[\p{L}\p{N}_-]+){0,3}\s*$/iu.test(before);
     const after = text.slice(index + keyword.length, index + keyword.length + 40);
-    const postfixNegation = /^\s*(?:(?:is|are|was|were|be|being|should\s+be|must\s+be)\s+)?(?:not|never|unnecessary|unneeded|excluded|disabled|dilarang|tidak|bukan)\b/i.test(after);
+    const postfixNegation = /^\s*(?:[\p{L}\p{N}_-]+\s+){0,2}(?:(?:is|are|was|were|be|being|isn't|aren't|should\s+be|must\s+be)\s+)?(?:not|never|unnecessary|unneeded|excluded|disabled|dilarang|tidak|bukan)\b/iu.test(after);
     if (!prefixNegation && !postfixNegation) return true;
   }
   return false;
