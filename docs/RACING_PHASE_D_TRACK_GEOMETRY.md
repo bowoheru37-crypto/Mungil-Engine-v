@@ -10,7 +10,8 @@
 
 ## Limits
 - This is a procedural top-down track mesh recipe, not a finished perspective renderer.
-- No elevation, banking, terrain collision, barriers, vehicle placement, spline projection or texture UV/material atlas yet.
+- No elevation, banking, terrain collision, rigid barriers, spline smoothing or texture UV/material atlas yet.
+- Phase E adds bounded nearest-segment position projection and a soft road-edge response; this does not yet provide physical barrier collision.
 - Track curve is a seeded closed loop; explicit route design constraints still need richer curve/waypoint data.
 
 ## Validation
