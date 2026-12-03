@@ -85,7 +85,7 @@ export function createRacingContract(
     id: `cp_${index + 1}`,
     distanceM: Math.round((lengthM * (index + 1)) / 7),
     lateralOffsetM: Math.round((random() * 2 - 1) * Math.min(roadWidthM * 0.18, 1.5) * 100) / 100,
-    surface: (biome === 'desert' ? 'sand' : biome === 'forest' ? 'dirt' : 'asphalt') as RacingSurface
+    surface: (biome === 'desert' ? 'sand' : biome === 'forest' ? 'dirt' : biome === 'mountain' ? 'gravel' : biome === 'coast' ? 'wet-asphalt' : 'asphalt') as RacingSurface
   }));
 
   return {
