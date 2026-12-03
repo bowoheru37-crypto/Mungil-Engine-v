@@ -58,30 +58,30 @@ function createRacingContractFromPrompt(seed: number, prompt: string): RacingCon
     choices.find(([keyword]) => hasPositiveKeyword(q, keyword))?.[1] ?? fallback;
 
   const vehicleClass = pick<RacingContract['vehicleClass']>([
-    ['motorcycle', 'motorcycle'], ['motorbike', 'motorcycle'], ['motorbike', 'motorcycle'],
-    ['truck', 'truck'], ['suv', 'suv'], ['off-road', 'offroad'], ['offroad', 'offroad'], ['jeep', 'offroad']
+    ['motorcycle', 'motorcycle'], ['motorbike', 'motorcycle'], ['motor', 'motorcycle'],
+    ['truck', 'truck'], ['truk', 'truck'], ['suv', 'suv'], ['off-road', 'offroad'], ['offroad', 'offroad'], ['jeep', 'offroad']
   ], 'car');
   const handling = pick<RacingContract['handling']>([
-    ['simulation', 'simulation'], ['simulator', 'simulation'], ['realistic', 'simulation'],
+    ['simulation', 'simulation'], ['simulator', 'simulation'], ['simulasi', 'simulation'], ['realistic', 'simulation'],
     ['drift', 'drift'], ['drifting', 'drift'], ['arcade', 'arcade']
   ], 'arcade');
   const event = pick<RacingContract['event']>([
-    ['time trial', 'time-trial'], ['time-trial', 'time-trial'], ['street race', 'street'],
+    ['time trial', 'time-trial'], ['time-trial', 'time-trial'], ['uji waktu', 'time-trial'], ['street race', 'street'], ['balap jalanan', 'street'],
     ['off-road', 'offroad'], ['offroad', 'offroad'], ['free roam', 'free-roam'],
-    ['free-roam', 'free-roam'], ['drift challenge', 'drift-challenge'], ['drift competition', 'drift-challenge']
+    ['free-roam', 'free-roam'], ['jelajah bebas', 'free-roam'], ['drift challenge', 'drift-challenge'], ['tantangan drift', 'drift-challenge'], ['drift competition', 'drift-challenge']
   ], 'circuit');
   const camera = pick<RacingContract['camera']>([
-    ['cockpit', 'cockpit'], ['hood camera', 'hood'], ['hood view', 'hood'],
+    ['cockpit', 'cockpit'], ['kokpit', 'cockpit'], ['hood camera', 'hood'], ['hood view', 'hood'], ['kamera kap', 'hood'],
     ['replay camera', 'replay'], ['chase camera', 'chase'], ['third person', 'chase']
   ], 'chase');
   const controls = pick<RacingContract['controls']>([
     ['gamepad', 'gamepad'], ['controller', 'gamepad'], ['keyboard', 'keyboard'],
-    ['touchscreen', 'touch'], ['touch control', 'touch']
+    ['touchscreen', 'touch'], ['touch control', 'touch'], ['layar sentuh', 'touch'], ['kontrol sentuh', 'touch'], ['stik', 'gamepad']
   ], 'hybrid');
   const biome = pick<RacingContract['route']['biome']>([
-    ['city', 'city'], ['urban', 'city'], ['highway', 'highway'], ['mountain', 'mountain'],
-    ['coast', 'coast'], ['coastal', 'coast'], ['beach', 'coast'], ['desert', 'desert'],
-    ['forest', 'forest'], ['jungle', 'forest'], ['circuit', 'circuit'], ['race track', 'circuit']
+    ['city', 'city'], ['urban', 'city'], ['kota', 'city'], ['highway', 'highway'], ['jalan tol', 'highway'], ['mountain', 'mountain'], ['gunung', 'mountain'],
+    ['coast', 'coast'], ['coastal', 'coast'], ['beach', 'coast'], ['pantai', 'coast'], ['desert', 'desert'], ['gurun', 'desert'],
+    ['forest', 'forest'], ['jungle', 'forest'], ['hutan', 'forest'], ['circuit', 'circuit'], ['race track', 'circuit']
   ], 'circuit');
 
   const distanceMatch = q.match(/\b(\d+(?:\.\d+)?)\s*(km|kilomet(?:er|re)s?|m|meters?|metres?)\b/i);
@@ -132,7 +132,7 @@ export function detectEnginePatternFromPrompt(
   if (hasPositiveKeyword(q, 'cocos') || hasPositiveKeyword(q, 'defense') || hasPositiveKeyword(q, 'tower') || hasPositiveKeyword(q, 'benteng') || hasPositiveKeyword(q, 'bastion')) {
     return 'cocos';
   }
-  if (hasPositiveKeyword(q, 'love2d') || hasPositiveKeyword(q, 'löve') || hasPositiveKeyword(q, 'mode-7') || hasPositiveKeyword(q, 'race') || hasPositiveKeyword(q, 'racing') || hasPositiveKeyword(q, 'racer') || hasPositiveKeyword(q, 'kart') || hasPositiveKeyword(q, 'turbo') || hasPositiveKeyword(q, 'runner')) {
+  if (hasPositiveKeyword(q, 'love2d') || hasPositiveKeyword(q, 'löve') || hasPositiveKeyword(q, 'mode-7') || hasPositiveKeyword(q, 'race') || hasPositiveKeyword(q, 'racing') || hasPositiveKeyword(q, 'racer') || hasPositiveKeyword(q, 'balap') || hasPositiveKeyword(q, 'kart') || hasPositiveKeyword(q, 'turbo') || hasPositiveKeyword(q, 'runner')) {
     return 'love2d';
   }
   return 'godot';
@@ -390,7 +390,7 @@ export const MeshAndBlueprintGenerators = {
           ? 'fighting'
           : hasPositiveKeyword(q, 'rhythm') || hasPositiveKeyword(q, 'beat')
             ? 'rhythm'
-            : hasPositiveKeyword(q, 'race') || hasPositiveKeyword(q, 'mode-7') || hasPositiveKeyword(q, 'turbo')
+            : hasPositiveKeyword(q, 'race') || hasPositiveKeyword(q, 'racing') || hasPositiveKeyword(q, 'racer') || hasPositiveKeyword(q, 'balap') || hasPositiveKeyword(q, 'kart') || hasPositiveKeyword(q, 'mode-7') || hasPositiveKeyword(q, 'turbo')
               ? 'racing'
               : hasPositiveKeyword(q, 'danmaku') || hasPositiveKeyword(q, 'space') || hasPositiveKeyword(q, 'shooter') || hasPositiveKeyword(q, 'laser')
                 ? 'shooter'
