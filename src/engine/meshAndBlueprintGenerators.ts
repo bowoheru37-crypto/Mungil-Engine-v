@@ -82,7 +82,7 @@ function createRacingContractFromPrompt(seed: number, prompt: string): RacingCon
     ['touchscreen', 'touch'], ['touch control', 'touch'], ['layar sentuh', 'touch'], ['kontrol sentuh', 'touch'], ['stik', 'gamepad']
   ], 'hybrid');
   const biome = pick<RacingContract['route']['biome']>([
-    ['city', 'city'], ['urban', 'city'], ['kota', 'city'], ['highway', 'highway'], ['jalan tol', 'highway'], ['mountain', 'mountain'], ['gunung', 'mountain'],
+    ['city', 'city'], ['urban', 'city'], ['kota', 'city'], ['highway', 'highway'], ['motorway', 'highway'], ['jalan tol', 'highway'], ['mountain', 'mountain'], ['pegunungan', 'mountain'], ['gunung', 'mountain'],
     ['coast', 'coast'], ['coastal', 'coast'], ['beach', 'coast'], ['pantai', 'coast'], ['desert', 'desert'], ['gurun', 'desert'],
     ['forest', 'forest'], ['jungle', 'forest'], ['hutan', 'forest'], ['circuit', 'circuit'], ['race track', 'circuit']
   ], 'circuit');
