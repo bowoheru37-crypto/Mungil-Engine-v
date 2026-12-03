@@ -1,4 +1,5 @@
 import { BytecodeVm } from './bytecodeVm';
+import { createRacingContract, type RacingContract } from './racingContracts';
 import { ENGINE_REFERENCE_PATTERNS } from './catalogs';
 import { simKindForGenre } from './gameSimulationData';
 import { Space3DConstants } from './qolbuSpace3D';
@@ -51,6 +52,57 @@ function hasPositiveKeyword(text: string, keyword: string): boolean {
   return false;
 }
 
+function createRacingContractFromPrompt(seed: number, prompt: string): RacingContract {
+  const q = prompt.toLowerCase();
+  const pick = <T extends string>(choices: Array<[string, T]>, fallback: T): T =>
+    choices.find(([keyword]) => hasPositiveKeyword(q, keyword))?.[1] ?? fallback;
+
+  const vehicleClass = pick<RacingContract['vehicleClass']>([
+    ['motorcycle', 'motorcycle'], ['motorbike', 'motorcycle'],
+    ['truck', 'truck'], ['truk', 'truck'], ['suv', 'suv'], ['off-road', 'offroad'], ['offroad', 'offroad'], ['jeep', 'offroad']
+  ], 'car');
+  const resolvedVehicleClass = /\b(?:motor|sepeda motor)\b/i.test(q) && hasPositiveKeyword(q, 'motor')
+    ? 'motorcycle'
+    : vehicleClass;
+  const handling = pick<RacingContract['handling']>([
+    ['simulation', 'simulation'], ['simulator', 'simulation'], ['simulasi', 'simulation'], ['realistic', 'simulation'],
+    ['drift', 'drift'], ['drifting', 'drift'], ['arcade', 'arcade']
+  ], 'arcade');
+  const event = pick<RacingContract['event']>([
+    ['time trial', 'time-trial'], ['time-trial', 'time-trial'], ['uji waktu', 'time-trial'], ['street race', 'street'], ['balap jalanan', 'street'],
+    ['off-road', 'offroad'], ['offroad', 'offroad'], ['free roam', 'free-roam'],
+    ['free-roam', 'free-roam'], ['jelajah bebas', 'free-roam'], ['drift challenge', 'drift-challenge'], ['tantangan drift', 'drift-challenge'], ['drift competition', 'drift-challenge']
+  ], 'circuit');
+  const camera = pick<RacingContract['camera']>([
+    ['cockpit', 'cockpit'], ['kokpit', 'cockpit'], ['hood camera', 'hood'], ['hood view', 'hood'], ['kamera kap', 'hood'],
+    ['replay camera', 'replay'], ['chase camera', 'chase'], ['third person', 'chase']
+  ], 'chase');
+  const controls = pick<RacingContract['controls']>([
+    ['gamepad', 'gamepad'], ['controller', 'gamepad'], ['keyboard', 'keyboard'],
+    ['touchscreen', 'touch'], ['touch control', 'touch'], ['layar sentuh', 'touch'], ['kontrol sentuh', 'touch'], ['stik', 'gamepad']
+  ], 'hybrid');
+  const biome = pick<RacingContract['route']['biome']>([
+    ['city', 'city'], ['urban', 'city'], ['kota', 'city'], ['highway', 'highway'], ['motorway', 'highway'], ['jalan tol', 'highway'], ['mountain', 'mountain'], ['pegunungan', 'mountain'], ['gunung', 'mountain'],
+    ['coast', 'coast'], ['coastal', 'coast'], ['beach', 'coast'], ['pantai', 'coast'], ['desert', 'desert'], ['gurun', 'desert'],
+    ['forest', 'forest'], ['jungle', 'forest'], ['hutan', 'forest'], ['circuit', 'circuit'], ['race track', 'circuit']
+  ], 'circuit');
+
+  const distanceMatch = q.match(/\b(\d+(?:\.\d+)?)\s*(km|kilomet(?:er|re)s?|m|meters?|metres?)\b/i);
+  const distanceValue = distanceMatch ? Number(distanceMatch[1]) * (/^k/i.test(distanceMatch[2]) ? 1000 : 1) : 1_200;
+  const lengthM = Number.isFinite(distanceValue) ? Math.min(20_000, Math.max(200, distanceValue)) : 1_200;
+  const lapMatch = q.match(/\b(\d{1,2})\s*(?:laps?|putaran)\b/i);
+  const laps = lapMatch ? Math.min(99, Math.max(1, Number(lapMatch[1]))) : 3;
+  const rivalMatch = q.match(/\b(\d{1,2})\s*(?:ai\s*)?(?:rivals?|opponents?|lawan)\b/i);
+  const aiRivals = rivalMatch ? Math.min(7, Math.max(0, Number(rivalMatch[1]))) : 3;
+  const onlineRequested = hasPositiveKeyword(q, 'online') || hasPositiveKeyword(q, 'multiplayer');
+
+  return createRacingContract(seed, {
+    vehicleClass: resolvedVehicleClass, handling, event, camera, controls, laps, aiRivals, onlineRequested,
+    sourcePrompt: prompt,
+    route: { seed, biome, lengthM }
+  });
+}
+
 function hashString(str: string): number {
   let h = 0;
   for (let i = 0; i < str.length; i++) {
@@ -83,7 +135,7 @@ export function detectEnginePatternFromPrompt(
   if (hasPositiveKeyword(q, 'cocos') || hasPositiveKeyword(q, 'defense') || hasPositiveKeyword(q, 'tower') || hasPositiveKeyword(q, 'benteng') || hasPositiveKeyword(q, 'bastion')) {
     return 'cocos';
   }
-  if (hasPositiveKeyword(q, 'love2d') || hasPositiveKeyword(q, 'löve') || hasPositiveKeyword(q, 'mode-7') || hasPositiveKeyword(q, 'race') || hasPositiveKeyword(q, 'racing') || hasPositiveKeyword(q, 'racer') || hasPositiveKeyword(q, 'kart') || hasPositiveKeyword(q, 'turbo') || hasPositiveKeyword(q, 'runner')) {
+  if (hasPositiveKeyword(q, 'love2d') || hasPositiveKeyword(q, 'löve') || hasPositiveKeyword(q, 'mode-7') || hasPositiveKeyword(q, 'race') || hasPositiveKeyword(q, 'racing') || hasPositiveKeyword(q, 'racer') || hasPositiveKeyword(q, 'balap') || hasPositiveKeyword(q, 'kart') || hasPositiveKeyword(q, 'turbo') || hasPositiveKeyword(q, 'runner')) {
     return 'love2d';
   }
   return 'godot';
@@ -318,7 +370,7 @@ export const MeshAndBlueprintGenerators = {
     const hybridMode: HybridRender5Mode =
       hasPositiveKeyword(q, 'raycast') || hasPositiveKeyword(q, 'fps')
         ? 'raycast_pseudo3d'
-        : hasPositiveKeyword(q, 'mode-7') || hasPositiveKeyword(q, 'race') || hasPositiveKeyword(q, 'racing') || hasPositiveKeyword(q, 'racer') || hasPositiveKeyword(q, 'kart') || hasPositiveKeyword(q, 'turbo')
+        : hasPositiveKeyword(q, 'mode-7') || hasPositiveKeyword(q, 'race') || hasPositiveKeyword(q, 'racing') || hasPositiveKeyword(q, 'racer') || hasPositiveKeyword(q, 'balap') || hasPositiveKeyword(q, 'kart') || hasPositiveKeyword(q, 'turbo')
           ? 'mode7_voxel'
           : hasPositiveKeyword(q, 'isometric') || hasPositiveKeyword(q, 'iso') || enginePattern === 'rpgmaker'
             ? 'isometric_painter'
@@ -341,7 +393,7 @@ export const MeshAndBlueprintGenerators = {
           ? 'fighting'
           : hasPositiveKeyword(q, 'rhythm') || hasPositiveKeyword(q, 'beat')
             ? 'rhythm'
-            : hasPositiveKeyword(q, 'race') || hasPositiveKeyword(q, 'mode-7') || hasPositiveKeyword(q, 'turbo')
+            : hasPositiveKeyword(q, 'race') || hasPositiveKeyword(q, 'racing') || hasPositiveKeyword(q, 'racer') || hasPositiveKeyword(q, 'balap') || hasPositiveKeyword(q, 'kart') || hasPositiveKeyword(q, 'mode-7') || hasPositiveKeyword(q, 'turbo')
               ? 'racing'
               : hasPositiveKeyword(q, 'danmaku') || hasPositiveKeyword(q, 'space') || hasPositiveKeyword(q, 'shooter') || hasPositiveKeyword(q, 'laser')
                 ? 'shooter'
@@ -459,6 +511,7 @@ export const MeshAndBlueprintGenerators = {
       prefabs,
       levelQuests,
       worldVariation,
+      ...(genreId === 'racing' ? { racingContract: createRacingContractFromPrompt(seed, prompt) } : {}),
       rules: [
         { id: 'bp_1', condition: 'shard_collect', action: 'score_100', enabled: true },
         { id: 'bp_2', condition: 'enemy_defeated', action: 'heal_10', enabled: true }

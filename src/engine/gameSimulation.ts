@@ -1,4 +1,12 @@
 import type { UnifiedEditorConfig } from './editorSuite';
+import type { RacingContract } from './racingContracts';
+import type { RacingVehicleInput } from './racingPhysics';
+import {
+  createRacingRuntime as createRacingRuntimeState,
+  resetRacingRuntime as resetRacingRuntimeState,
+  tickRacingRuntime,
+  type RacingRuntime
+} from './racingRuntime';
 import {
   createSimPlayer,
   LEVEL_DEFINITIONS,
@@ -268,6 +276,18 @@ function damagePlayer(world: GameWorld, dmg: number, events: SimEvent[]): void {
 }
 
 export const GameSimulation = {
+  createRacingRuntime(contract: RacingContract): RacingRuntime {
+    return createRacingRuntimeState(contract);
+  },
+
+  stepRacingRuntime(runtime: RacingRuntime, frameDeltaSec: number, input: RacingVehicleInput): number {
+    return tickRacingRuntime(runtime, frameDeltaSec, input);
+  },
+
+  resetRacingRuntime(runtime: RacingRuntime): void {
+    resetRacingRuntimeState(runtime);
+  },
+
   createLevelWorld(
     level: number,
     customChar: GeneratedCharacterSpec | null = null,
