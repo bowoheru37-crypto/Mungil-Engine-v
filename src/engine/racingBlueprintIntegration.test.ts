@@ -43,6 +43,8 @@ test('Indonesian racing prompt resolves vehicle, event, biome and controls', () 
     'Buat game balap motor simulasi di pegunungan 3 km, 4 putaran, 2 lawan AI, kamera kokpit, kontrol layar sentuh.'
   );
   assert.equal(blueprint.genreId, 'racing');
+  assert.equal(blueprint.enginePattern, 'love2d');
+  assert.equal(blueprint.hybridMode, 'mode7_voxel');
   assert.ok(blueprint.racingContract);
   assert.equal(blueprint.racingContract.vehicleClass, 'motorcycle');
   assert.equal(blueprint.racingContract.handling, 'simulation');
