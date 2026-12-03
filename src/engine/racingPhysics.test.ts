@@ -70,3 +70,9 @@ test('braking while reversing reduces reverse speed toward zero', () => {
   stepRacingVehicle(state, { throttle: 0, brake: 1, steer: 0, handbrake: false });
   assert.ok(state.speedMps > reverseSpeed);
 });
+
+test('steering at standstill does not rotate the vehicle', () => {
+  const state = createRacingVehicleState();
+  stepRacingVehicle(state, { throttle: 0, brake: 0, steer: 1, handbrake: false });
+  assert.equal(state.headingRad, 0);
+});
