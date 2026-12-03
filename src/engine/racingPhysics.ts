@@ -100,7 +100,7 @@ export function stepRacingVehicle(
   }
   if (brake > 0) {
     const brakeDelta = braking * brake * RACING_FIXED_DT;
-    speed = speed > 0 ? Math.max(0, speed - brakeDelta) : Math.max(-maxReverse, speed - brakeDelta * 0.45);
+    speed = speed > 0 ? Math.max(0, speed - brakeDelta) : Math.min(0, speed + brakeDelta);
   }
   if (throttle === 0 && brake === 0) {
     speed *= Math.max(0, 1 - drag * RACING_FIXED_DT);
