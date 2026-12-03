@@ -83,7 +83,9 @@ export function tickRacingRuntime(
 ): number {
   if (runtime.status === 'finished') return 0;
 
-  const frameDelta = Math.min(MAX_FRAME_DELTA_SEC, finiteNonNegative(frameDeltaSec));
+  const rawFrameDelta = finiteNonNegative(frameDeltaSec);
+  const frameDelta = Math.min(MAX_FRAME_DELTA_SEC, rawFrameDelta);
+  runtime.droppedTimeSec += rawFrameDelta - frameDelta;
   const requested = runtime.accumulatorSec + frameDelta;
   if (requested > MAX_ACCUMULATED_SEC) {
     runtime.droppedTimeSec += requested - MAX_ACCUMULATED_SEC;
@@ -96,7 +98,7 @@ export function tickRacingRuntime(
       runtime.vehicle,
       input,
       runtime.handling,
-      runtime.defaultSurface
+      runtime.checkpoints[runtime.checkpointIndex]?.surface ?? runtime.defaultSurface
     );
     runtime.status = 'racing';
     runtime.elapsedSec += RACING_FIXED_DT;
