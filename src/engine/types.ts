@@ -1,4 +1,5 @@
 import type { UnifiedEditorConfig } from './editorSuite';
+import type { RacingContract } from './racingContracts';
 
 export type LanguageCode = 'id' | 'en' | 'ja' | 'ko' | 'es';
 
@@ -575,6 +576,8 @@ export interface GeneratedGameBlueprintSpec {
   styleId: ArtStyleId;
   weather: WeatherKind;
   worldVariation: GeneratedWorldVariationSpec;
+  /** Present only when the prompt explicitly resolves to the racing genre. */
+  racingContract?: RacingContract;
   aiMode: AiPlayMode;
   repoStack: string[];
   prefabs: BlueprintPrefabSpec[];
