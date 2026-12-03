@@ -55,3 +55,10 @@ test('Indonesian racing prompt resolves vehicle, event, biome and controls', () 
   assert.equal(blueprint.racingContract.camera, 'cockpit');
   assert.equal(blueprint.racingContract.controls, 'touch');
 });
+
+test('motorway wording does not misclassify the vehicle as a motorcycle', () => {
+  const blueprint = MeshAndBlueprintGenerators.generateCompleteGameBlueprint(7, 'A racing game on a long motorway.');
+  assert.equal(blueprint.genreId, 'racing');
+  assert.equal(blueprint.racingContract?.vehicleClass, 'car');
+  assert.equal(blueprint.racingContract?.route.biome, 'highway');
+});
