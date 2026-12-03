@@ -3,6 +3,7 @@ import {
   type RacingCheckpoint,
   type RacingContract
 } from './racingContracts';
+import { generateRacingTrackGeometry, type RacingTrackGeometry } from './racingTrack';
 import {
   createRacingVehicleState,
   resetRacingVehicleState,
@@ -18,6 +19,7 @@ export type RacingRunStatus = 'ready' | 'racing' | 'finished';
 
 export interface RacingRuntime {
   readonly routeLengthM: number;
+  readonly track: RacingTrackGeometry;
   readonly lapsTarget: number;
   readonly checkpoints: readonly RacingCheckpoint[];
   readonly handling: RacingPhysicsHandling;
@@ -47,6 +49,8 @@ export function createRacingRuntime(contract: RacingContract): RacingRuntime {
     throw new Error('Cannot create racing runtime from an invalid racing contract.');
   }
 
+  const track = generateRacingTrackGeometry(contract);
+  const start = track.centerline[0];
   const checkpoints = contract.route.checkpoints.map((checkpoint) => ({
     id: checkpoint.id,
     distanceM: checkpoint.distanceM,
@@ -56,11 +60,12 @@ export function createRacingRuntime(contract: RacingContract): RacingRuntime {
 
   return {
     routeLengthM: contract.route.lengthM,
+    track,
     lapsTarget: contract.laps,
     checkpoints,
     handling: contract.handling,
     defaultSurface: checkpoints[0]?.surface ?? 'asphalt',
-    vehicle: createRacingVehicleState(),
+    vehicle: createRacingVehicleState(start.x, start.z, start.headingRad),
     status: 'ready',
     currentLap: 1,
     checkpointIndex: 0,
@@ -142,7 +147,8 @@ export function getRacingProgress01(runtime: RacingRuntime): number {
 }
 
 export function resetRacingRuntime(runtime: RacingRuntime): void {
-  resetRacingVehicleState(runtime.vehicle);
+  const start = runtime.track.centerline[0];
+  resetRacingVehicleState(runtime.vehicle, start.x, start.z, start.headingRad);
   runtime.status = 'ready';
   runtime.currentLap = 1;
   runtime.checkpointIndex = 0;
