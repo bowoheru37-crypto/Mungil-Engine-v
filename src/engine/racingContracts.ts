@@ -75,7 +75,8 @@ export function createRacingContract(
   } = {}
 ): RacingContract {
   const safeSeed = Number.isFinite(seed) ? Math.trunc(seed) >>> 0 : 1;
-  const random = mulberry32(safeSeed);
+  const routeSeed = Number.isFinite(overrides.route?.seed) ? Math.trunc(overrides.route!.seed!) >>> 0 : safeSeed;
+  const random = mulberry32(routeSeed);
   const biome = overrides.route?.biome ?? 'circuit';
   const lengthM = overrides.route?.lengthM ?? 1_200;
   const roadWidthM = overrides.route?.roadWidthM ?? 10;
@@ -95,7 +96,7 @@ export function createRacingContract(
     camera: overrides.camera ?? 'chase',
     controls: overrides.controls ?? 'hybrid',
     route: {
-      seed: overrides.route?.seed ?? safeSeed,
+      seed: routeSeed,
       biome,
       lengthM,
       roadWidthM,
@@ -107,7 +108,7 @@ export function createRacingContract(
     laps: overrides.laps ?? 3,
     aiRivals: overrides.aiRivals ?? 3,
     onlineRequested: overrides.onlineRequested ?? false,
-    sourcePrompt: (overrides.sourcePrompt ?? '').slice(0, MAX_PROMPT_LENGTH)
+    sourcePrompt: typeof overrides.sourcePrompt === 'string' ? overrides.sourcePrompt.slice(0, MAX_PROMPT_LENGTH) : ''
   };
 }
 
