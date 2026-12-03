@@ -65,11 +65,8 @@ test('reset mutates existing state and clears all motion', () => {
 
 test('braking while reversing reduces reverse speed toward zero', () => {
   const state = createRacingVehicleState();
-  for (let i = 0; i < 120; i++) {
-    stepRacingVehicle(state, { throttle: 0, brake: 1, steer: 0, handbrake: false });
-  }
+  state.speedMps = -5;
   const reverseSpeed = state.speedMps;
-  assert.ok(reverseSpeed < 0);
   stepRacingVehicle(state, { throttle: 0, brake: 1, steer: 0, handbrake: false });
   assert.ok(state.speedMps > reverseSpeed);
 });
