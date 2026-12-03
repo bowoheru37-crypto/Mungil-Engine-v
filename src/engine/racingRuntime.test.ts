@@ -36,9 +36,9 @@ test('large frame deltas are capped to five steps and excess time is measured', 
   assert.ok(runtime.accumulatorSec < RACING_FIXED_DT);
 });
 
-test('route checkpoints, lap progression and finish state are deterministic', () => {
+test('projected route progress advances checkpoints and laps deterministically', () => {
   const contract = createRacingContract(12, {
-    laps: 1,
+    laps: 2,
     route: {
       lengthM: 200,
       checkpoints: [
@@ -49,16 +49,21 @@ test('route checkpoints, lap progression and finish state are deterministic', ()
     }
   });
   const runtime = createRacingRuntime(contract);
-  for (let i = 0; i < 600 && runtime.status !== 'finished'; i++) {
-    tickRacingRuntime(runtime, RACING_FIXED_DT, throttle);
+  const { advanceRacingRouteProgress } = require('./racingRuntime') as typeof import('./racingRuntime');
+  for (let distance = 2.5; distance <= 200; distance += 2.5) {
+    advanceRacingRouteProgress(runtime, distance === 200 ? 0 : distance, 2.5);
+  }
+  assert.equal(runtime.currentLap, 2);
+  assert.equal(runtime.checkpointIndex, 0);
+  assert.equal(runtime.totalDistanceM, 200);
+  for (let distance = 2.5; distance <= 200; distance += 2.5) {
+    advanceRacingRouteProgress(runtime, distance === 200 ? 0 : distance, 2.5);
   }
   assert.equal(runtime.status, 'finished');
-  assert.equal(runtime.currentLap, 1);
-  assert.equal(runtime.checkpointIndex, 3);
   assert.equal(getRacingProgress01(runtime), 1);
-  const frozenElapsed = runtime.elapsedSec;
-  assert.equal(tickRacingRuntime(runtime, RACING_FIXED_DT, throttle), 0);
-  assert.equal(runtime.elapsedSec, frozenElapsed);
+  const frozenDistance = runtime.totalDistanceM;
+  advanceRacingRouteProgress(runtime, 10, 2.5);
+  assert.equal(runtime.totalDistanceM, frozenDistance);
 });
 
 test('reverse motion does not increase race distance', () => {
