@@ -98,3 +98,38 @@ test('existing GameSimulation facade exposes racing runtime without replacing le
   GameSimulation.resetRacingRuntime(runtime);
   assert.equal(runtime.status, 'ready');
 });
+
+
+test('track projection drives progress from position and rejects reverse movement', () => {
+  const runtime = createRacingRuntime(createRacingContract(17, {
+    laps: 2,
+    route: { lengthM: 500 }
+  }));
+  const start = runtime.track.centerline[0];
+  const next = runtime.track.centerline[1];
+  const midpointX = (start.x + next.x) * 0.5;
+  const midpointZ = (start.z + next.z) * 0.5;
+  runtime.vehicle.x = midpointX;
+  runtime.vehicle.z = midpointZ;
+  tickRacingRuntime(runtime, RACING_FIXED_DT, coast);
+  assert.ok(runtime.distanceOnLapM > 0);
+  const progressAfterForward = runtime.totalDistanceM;
+  runtime.vehicle.x = start.x;
+  runtime.vehicle.z = start.z;
+  tickRacingRuntime(runtime, RACING_FIXED_DT, coast);
+  assert.equal(runtime.totalDistanceM, progressAfterForward);
+});
+
+test('runtime clamps vehicle back inside road edges and records off-track contact', () => {
+  const runtime = createRacingRuntime(createRacingContract(18, {
+    route: { roadWidthM: 8 }
+  }));
+  const start = runtime.track.centerline[0];
+  const rightX = Math.cos(start.headingRad);
+  const rightZ = -Math.sin(start.headingRad);
+  runtime.vehicle.x = start.x + rightX * 100;
+  runtime.vehicle.z = start.z + rightZ * 100;
+  tickRacingRuntime(runtime, RACING_FIXED_DT, coast);
+  assert.equal(runtime.offTrack, true);
+  assert.ok(Math.abs(runtime.lateralOffsetM) <= runtime.track.roadWidthM * 0.5 - 0.75 + 1e-6);
+});
