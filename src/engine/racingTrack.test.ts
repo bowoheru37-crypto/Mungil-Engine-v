@@ -54,3 +54,19 @@ test('invalid contract cannot generate track geometry', () => {
   contract.route.roadWidthM = Number.NaN;
   assert.throws(() => generateRacingTrackGeometry(contract), /invalid racing contract/i);
 });
+
+test('road ribbon triangles use upward-facing winding for Y-up renderers', () => {
+  const track = generateRacingTrackGeometry(createRacingContract(56));
+  const [a, b, c] = Array.from(track.indices.slice(0, 3));
+  const ax = track.vertices[a * 3];
+  const ay = track.vertices[a * 3 + 1];
+  const az = track.vertices[a * 3 + 2];
+  const bx = track.vertices[b * 3];
+  const by = track.vertices[b * 3 + 1];
+  const bz = track.vertices[b * 3 + 2];
+  const cx = track.vertices[c * 3];
+  const cy = track.vertices[c * 3 + 1];
+  const cz = track.vertices[c * 3 + 2];
+  const normalY = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
+  assert.ok(normalY > 0);
+});
