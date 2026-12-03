@@ -17,6 +17,9 @@ const coast = { throttle: 0, brake: 0, steer: 0, handbrake: false };
 test('runtime advances in exact fixed steps and transitions from ready to racing', () => {
   const runtime = createRacingRuntime(createRacingContract(10));
   assert.equal(runtime.status, 'ready');
+  assert.ok(runtime.track.vertices.length > 0);
+  assert.equal(runtime.vehicle.x, runtime.track.centerline[0].x);
+  assert.equal(runtime.vehicle.z, runtime.track.centerline[0].z);
   const steps = tickRacingRuntime(runtime, RACING_FIXED_DT, throttle);
   assert.equal(steps, 1);
   assert.equal(runtime.status, 'racing');
@@ -71,6 +74,8 @@ test('reset reuses runtime and vehicle state without allocating replacement stat
   tickRacingRuntime(runtime, RACING_FIXED_DT, throttle);
   resetRacingRuntime(runtime);
   assert.equal(runtime.vehicle, vehicle);
+  assert.equal(runtime.vehicle.x, runtime.track.centerline[0].x);
+  assert.equal(runtime.vehicle.z, runtime.track.centerline[0].z);
   assert.equal(runtime.status, 'ready');
   assert.equal(runtime.currentLap, 1);
   assert.equal(runtime.elapsedSec, 0);
