@@ -61,7 +61,7 @@ function createRacingContractFromPrompt(seed: number, prompt: string): RacingCon
     ['motorcycle', 'motorcycle'], ['motorbike', 'motorcycle'],
     ['truck', 'truck'], ['truk', 'truck'], ['suv', 'suv'], ['off-road', 'offroad'], ['offroad', 'offroad'], ['jeep', 'offroad']
   ], 'car');
-  const resolvedVehicleClass = /\\b(?:motor|sepeda motor)\\b/i.test(q) && hasPositiveKeyword(q, 'motor')
+  const resolvedVehicleClass = /\b(?:motor|sepeda motor)\b/i.test(q) && hasPositiveKeyword(q, 'motor')
     ? 'motorcycle'
     : vehicleClass;
   const handling = pick<RacingContract['handling']>([
