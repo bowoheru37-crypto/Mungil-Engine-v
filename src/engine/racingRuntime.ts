@@ -81,6 +81,58 @@ export function createRacingRuntime(contract: RacingContract): RacingRuntime {
   };
 }
 
+
+/**
+ * Applies projected route progress after one physical step. The displacement
+ * bound prevents projection jumps or teleports from granting free race distance.
+ */
+export function advanceRacingRouteProgress(
+  runtime: RacingRuntime,
+  projectedDistanceM: number,
+  physicalDisplacementM: number
+): void {
+  if (runtime.status === 'finished') return;
+  const distance = Number.isFinite(projectedDistanceM)
+    ? Math.max(0, Math.min(runtime.routeLengthM, projectedDistanceM))
+    : runtime.distanceOnLapM;
+  let distanceDelta = distance - runtime.distanceOnLapM;
+  let completedLap = false;
+  if (distanceDelta < -runtime.routeLengthM * 0.5) {
+    distanceDelta += runtime.routeLengthM;
+    completedLap = true;
+  } else if (distanceDelta > runtime.routeLengthM * 0.5) {
+    distanceDelta -= runtime.routeLengthM;
+  }
+
+  const safeDisplacement = Number.isFinite(physicalDisplacementM)
+    ? Math.max(0, Math.min(3, physicalDisplacementM))
+    : 0;
+  const acceptedDistance = distanceDelta > 0
+    ? Math.min(distanceDelta, safeDisplacement + 0.05)
+    : 0;
+  runtime.totalDistanceM += acceptedDistance;
+  runtime.distanceOnLapM = distance;
+
+  if (completedLap && acceptedDistance > 0) {
+    if (runtime.currentLap >= runtime.lapsTarget) {
+      runtime.status = 'finished';
+      runtime.distanceOnLapM = runtime.routeLengthM;
+      runtime.totalDistanceM = runtime.routeLengthM * runtime.lapsTarget;
+      runtime.accumulatorSec = 0;
+    } else {
+      runtime.currentLap++;
+      runtime.checkpointIndex = 0;
+    }
+  }
+
+  while (
+    runtime.checkpointIndex < runtime.checkpoints.length &&
+    runtime.distanceOnLapM >= runtime.checkpoints[runtime.checkpointIndex].distanceM
+  ) {
+    runtime.checkpointIndex++;
+  }
+}
+
 /**
  * Advances a race with a bounded accumulator. At most five exact 60 Hz steps run
  * per rendered frame; excess frame time is dropped and measured, never backlogged.
@@ -103,7 +155,8 @@ export function tickRacingRuntime(
 
   let steps = 0;
   while (runtime.accumulatorSec + 1e-9 >= RACING_FIXED_DT && steps < RACING_MAX_STEPS_PER_FRAME) {
-    const previousDistanceM = runtime.distanceOnLapM;
+    const previousX = runtime.vehicle.x;
+    const previousZ = runtime.vehicle.z;
     const previousProjection = projectRacingTrackPosition(
       runtime.track,
       runtime.vehicle.x,
@@ -140,42 +193,11 @@ export function tickRacingRuntime(
 
     runtime.status = 'racing';
     runtime.elapsedSec += RACING_FIXED_DT;
-
-    let distanceDelta = projection.distanceM - previousDistanceM;
-    let completedLap = false;
-    if (distanceDelta < -runtime.routeLengthM * 0.5) {
-      distanceDelta += runtime.routeLengthM;
-      completedLap = true;
-    } else if (distanceDelta > runtime.routeLengthM * 0.5) {
-      distanceDelta -= runtime.routeLengthM;
-    }
-
-    // Reverse movement and implausible projection jumps never award progress.
-    const maximumStepDistance = Math.max(2, Math.abs(runtime.vehicle.speedMps) * RACING_FIXED_DT * 2 + 0.5);
-    const acceptedDistance = distanceDelta > 0
-      ? Math.min(distanceDelta, maximumStepDistance)
-      : 0;
-    runtime.totalDistanceM += acceptedDistance;
-    runtime.distanceOnLapM = projection.distanceM;
-
-    if (completedLap && acceptedDistance > 0) {
-      if (runtime.currentLap >= runtime.lapsTarget) {
-        runtime.status = 'finished';
-        runtime.distanceOnLapM = runtime.routeLengthM;
-        runtime.totalDistanceM = runtime.routeLengthM * runtime.lapsTarget;
-        runtime.accumulatorSec = 0;
-      } else {
-        runtime.currentLap++;
-        runtime.checkpointIndex = 0;
-      }
-    }
-
-    while (
-      runtime.checkpointIndex < runtime.checkpoints.length &&
-      runtime.distanceOnLapM >= runtime.checkpoints[runtime.checkpointIndex].distanceM
-    ) {
-      runtime.checkpointIndex++;
-    }
+    const physicalDisplacement = Math.hypot(
+      runtime.vehicle.x - previousX,
+      runtime.vehicle.z - previousZ
+    );
+    advanceRacingRouteProgress(runtime, projection.distanceM, physicalDisplacement);
 
     runtime.accumulatorSec = Math.max(0, runtime.accumulatorSec - RACING_FIXED_DT);
     steps++;
