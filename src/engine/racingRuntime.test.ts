@@ -27,7 +27,7 @@ test('large frame deltas are capped to five steps and excess time is measured', 
   const runtime = createRacingRuntime(createRacingContract(11));
   const steps = tickRacingRuntime(runtime, 1, throttle);
   assert.equal(steps, RACING_MAX_STEPS_PER_FRAME);
-  assert.ok(runtime.droppedTimeSec > 0);
+  assert.ok(runtime.droppedTimeSec >= 1 - RACING_FIXED_DT * RACING_MAX_STEPS_PER_FRAME - 1e-9);
   assert.ok(runtime.elapsedSec <= RACING_FIXED_DT * RACING_MAX_STEPS_PER_FRAME + 1e-9);
   assert.ok(runtime.accumulatorSec < RACING_FIXED_DT);
 });
