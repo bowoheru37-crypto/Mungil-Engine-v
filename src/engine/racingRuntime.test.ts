@@ -9,6 +9,7 @@ import {
   tickRacingRuntime
 } from './racingRuntime';
 import { RACING_FIXED_DT } from './racingPhysics';
+import { GameSimulation } from './gameSimulation';
 
 const throttle = { throttle: 1, brake: 0, steer: 0, handbrake: false };
 const coast = { throttle: 0, brake: 0, steer: 0, handbrake: false };
@@ -81,4 +82,14 @@ test('invalid contracts fail closed before runtime creation', () => {
   const invalid = createRacingContract(15);
   invalid.route.lengthM = Number.NaN;
   assert.throws(() => createRacingRuntime(invalid), /invalid racing contract/i);
+});
+
+test('existing GameSimulation facade exposes racing runtime without replacing legacy APIs', () => {
+  const runtime = GameSimulation.createRacingRuntime(createRacingContract(16));
+  assert.equal(runtime.status, 'ready');
+  const steps = GameSimulation.stepRacingRuntime(runtime, RACING_FIXED_DT, throttle);
+  assert.equal(steps, 1);
+  assert.equal(runtime.status, 'racing');
+  GameSimulation.resetRacingRuntime(runtime);
+  assert.equal(runtime.status, 'ready');
 });
