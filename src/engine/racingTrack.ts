@@ -1,4 +1,4 @@
-import type { RacingContract, RacingSurface } from './racingContracts';
+import { isValidRacingContract, type RacingContract, type RacingSurface } from './racingContracts';
 
 export interface RacingTrackPoint {
   x: number;
@@ -74,7 +74,7 @@ function sampleCenterline(points: RacingTrackPoint[], distanceM: number, routeLe
     x: a.x + (b.x - a.x) * blend,
     z: a.z + (b.z - a.z) * blend,
     distanceM: wrappedDistance,
-    headingRad: a.headingRad + (b.headingRad - a.headingRad) * blend,
+    headingRad: Math.atan2(b.x - a.x, b.z - a.z),
     surface: a.surface
   };
 }
@@ -84,6 +84,9 @@ function sampleCenterline(points: RacingTrackPoint[], distanceM: number, routeLe
  * not during the frame loop. The polyline perimeter is normalized to route length.
  */
 export function generateRacingTrackGeometry(contract: RacingContract): RacingTrackGeometry {
+  if (!isValidRacingContract(contract)) {
+    throw new Error('Cannot generate track geometry from an invalid racing contract.');
+  }
   const segments = Math.min(128, Math.max(16, Math.ceil(contract.route.lengthM / 25)));
   const random = createRng(contract.route.seed);
   const baseRadius = contract.route.lengthM / (Math.PI * 2);
@@ -169,11 +172,11 @@ export function generateRacingTrackGeometry(contract: RacingContract): RacingTra
       const v = i * 2;
       const indexOffset = i * 6;
       indices[indexOffset] = v;
-      indices[indexOffset + 1] = v + 1;
-      indices[indexOffset + 2] = v + 2;
+      indices[indexOffset + 1] = v + 2;
+      indices[indexOffset + 2] = v + 1;
       indices[indexOffset + 3] = v + 1;
-      indices[indexOffset + 4] = v + 3;
-      indices[indexOffset + 5] = v + 2;
+      indices[indexOffset + 4] = v + 2;
+      indices[indexOffset + 5] = v + 3;
     }
   }
 
