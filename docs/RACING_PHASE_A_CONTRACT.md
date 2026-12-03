@@ -5,16 +5,19 @@ This change adds a standalone, typed racing contract to the existing V7 web engi
 ## Included
 - Typed vehicle class, handling profile, event, camera, controls, route biome and surface contracts.
 - Seeded bounded route recipe with deterministic replay and variation of unspecified checkpoint offsets.
+- Optional integration into `GeneratedGameBlueprintSpec` for racing prompts only; non-racing blueprint shape and legacy save format remain unchanged.
+- Prompt extraction for English and Indonesian vehicle, handling, event, camera, controls, biome, distance, lap and rival constraints.
+- Online/multiplayer wording is recorded as a request only; no network session is created or advertised.
 - Strict runtime validation for schema version, finite numeric ranges, unique checkpoint IDs, increasing checkpoint distances, route bounds, prompt size and AI count.
 - Explicit overrides take precedence over seeded defaults.
 - No online service, 3D renderer, vehicle dynamics, generated asset or paid provider is implied by this contract.
 
 ## Validation
 
-Run the focused suite from the repository root:
+Run the focused suites from the repository root:
 
 ```bash
-node --import tsx --test src/engine/racingContracts.test.ts
+npm run test:racing
 ```
 
 ## Next gates
