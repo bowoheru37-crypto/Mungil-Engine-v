@@ -58,9 +58,12 @@ function createRacingContractFromPrompt(seed: number, prompt: string): RacingCon
     choices.find(([keyword]) => hasPositiveKeyword(q, keyword))?.[1] ?? fallback;
 
   const vehicleClass = pick<RacingContract['vehicleClass']>([
-    ['motorcycle', 'motorcycle'], ['motorbike', 'motorcycle'], ['motor', 'motorcycle'],
+    ['motorcycle', 'motorcycle'], ['motorbike', 'motorcycle'],
     ['truck', 'truck'], ['truk', 'truck'], ['suv', 'suv'], ['off-road', 'offroad'], ['offroad', 'offroad'], ['jeep', 'offroad']
   ], 'car');
+  const resolvedVehicleClass = /\\b(?:motor|sepeda motor)\\b/i.test(q) && hasPositiveKeyword(q, 'motor')
+    ? 'motorcycle'
+    : vehicleClass;
   const handling = pick<RacingContract['handling']>([
     ['simulation', 'simulation'], ['simulator', 'simulation'], ['simulasi', 'simulation'], ['realistic', 'simulation'],
     ['drift', 'drift'], ['drifting', 'drift'], ['arcade', 'arcade']
@@ -94,7 +97,7 @@ function createRacingContractFromPrompt(seed: number, prompt: string): RacingCon
   const onlineRequested = hasPositiveKeyword(q, 'online') || hasPositiveKeyword(q, 'multiplayer');
 
   return createRacingContract(seed, {
-    vehicleClass, handling, event, camera, controls, laps, aiRivals, onlineRequested,
+    vehicleClass: resolvedVehicleClass, handling, event, camera, controls, laps, aiRivals, onlineRequested,
     sourcePrompt: prompt,
     route: { seed, biome, lengthM }
   });
