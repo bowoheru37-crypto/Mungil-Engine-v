@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createRacingContract } from './racingContracts';
 import {
   createRacingRuntime,
+  advanceRacingRouteProgress,
   getRacingProgress01,
   resetRacingRuntime,
   RACING_MAX_STEPS_PER_FRAME,
@@ -49,7 +50,6 @@ test('projected route progress advances checkpoints and laps deterministically',
     }
   });
   const runtime = createRacingRuntime(contract);
-  const { advanceRacingRouteProgress } = require('./racingRuntime') as typeof import('./racingRuntime');
   for (let distance = 2.5; distance <= 200; distance += 2.5) {
     advanceRacingRouteProgress(runtime, distance === 200 ? 0 : distance, 2.5);
   }
