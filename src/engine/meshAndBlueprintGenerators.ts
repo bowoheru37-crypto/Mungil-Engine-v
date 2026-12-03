@@ -1,4 +1,5 @@
 import { BytecodeVm } from './bytecodeVm';
+import { createRacingContract, type RacingContract } from './racingContracts';
 import { ENGINE_REFERENCE_PATTERNS } from './catalogs';
 import { simKindForGenre } from './gameSimulationData';
 import { Space3DConstants } from './qolbuSpace3D';
@@ -49,6 +50,54 @@ function hasPositiveKeyword(text: string, keyword: string): boolean {
     if (!prefixNegation && !postfixNegation) return true;
   }
   return false;
+}
+
+function createRacingContractFromPrompt(seed: number, prompt: string): RacingContract {
+  const q = prompt.toLowerCase();
+  const pick = <T extends string>(choices: Array<[string, T]>, fallback: T): T =>
+    choices.find(([keyword]) => hasPositiveKeyword(q, keyword))?.[1] ?? fallback;
+
+  const vehicleClass = pick<RacingContract['vehicleClass']>([
+    ['motorcycle', 'motorcycle'], ['motorbike', 'motorcycle'], ['motorbike', 'motorcycle'],
+    ['truck', 'truck'], ['suv', 'suv'], ['off-road', 'offroad'], ['offroad', 'offroad'], ['jeep', 'offroad']
+  ], 'car');
+  const handling = pick<RacingContract['handling']>([
+    ['simulation', 'simulation'], ['simulator', 'simulation'], ['realistic', 'simulation'],
+    ['drift', 'drift'], ['drifting', 'drift'], ['arcade', 'arcade']
+  ], 'arcade');
+  const event = pick<RacingContract['event']>([
+    ['time trial', 'time-trial'], ['time-trial', 'time-trial'], ['street race', 'street'],
+    ['off-road', 'offroad'], ['offroad', 'offroad'], ['free roam', 'free-roam'],
+    ['free-roam', 'free-roam'], ['drift challenge', 'drift-challenge'], ['drift competition', 'drift-challenge']
+  ], 'circuit');
+  const camera = pick<RacingContract['camera']>([
+    ['cockpit', 'cockpit'], ['hood camera', 'hood'], ['hood view', 'hood'],
+    ['replay camera', 'replay'], ['chase camera', 'chase'], ['third person', 'chase']
+  ], 'chase');
+  const controls = pick<RacingContract['controls']>([
+    ['gamepad', 'gamepad'], ['controller', 'gamepad'], ['keyboard', 'keyboard'],
+    ['touchscreen', 'touch'], ['touch control', 'touch']
+  ], 'hybrid');
+  const biome = pick<RacingContract['route']['biome']>([
+    ['city', 'city'], ['urban', 'city'], ['highway', 'highway'], ['mountain', 'mountain'],
+    ['coast', 'coast'], ['coastal', 'coast'], ['beach', 'coast'], ['desert', 'desert'],
+    ['forest', 'forest'], ['jungle', 'forest'], ['circuit', 'circuit'], ['race track', 'circuit']
+  ], 'circuit');
+
+  const distanceMatch = q.match(/\b(\d+(?:\.\d+)?)\s*(km|kilomet(?:er|re)s?|m|meters?|metres?)\b/i);
+  const distanceValue = distanceMatch ? Number(distanceMatch[1]) * (/^k/i.test(distanceMatch[2]) ? 1000 : 1) : 1_200;
+  const lengthM = Number.isFinite(distanceValue) ? Math.min(20_000, Math.max(200, distanceValue)) : 1_200;
+  const lapMatch = q.match(/\b(\d{1,2})\s*(?:laps?|putaran)\b/i);
+  const laps = lapMatch ? Math.min(99, Math.max(1, Number(lapMatch[1]))) : 3;
+  const rivalMatch = q.match(/\b(\d{1,2})\s*(?:ai\s*)?(?:rivals?|opponents?|lawan)\b/i);
+  const aiRivals = rivalMatch ? Math.min(7, Math.max(0, Number(rivalMatch[1]))) : 3;
+  const onlineRequested = hasPositiveKeyword(q, 'online') || hasPositiveKeyword(q, 'multiplayer');
+
+  return createRacingContract(seed, {
+    vehicleClass, handling, event, camera, controls, laps, aiRivals, onlineRequested,
+    sourcePrompt: prompt,
+    route: { seed, biome, lengthM }
+  });
 }
 
 function hashString(str: string): number {
@@ -459,6 +508,7 @@ export const MeshAndBlueprintGenerators = {
       prefabs,
       levelQuests,
       worldVariation,
+      ...(genreId === 'racing' ? { racingContract: createRacingContractFromPrompt(seed, prompt) } : {}),
       rules: [
         { id: 'bp_1', condition: 'shard_collect', action: 'score_100', enabled: true },
         { id: 'bp_2', condition: 'enemy_defeated', action: 'heal_10', enabled: true }
