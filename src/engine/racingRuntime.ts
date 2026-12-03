@@ -3,7 +3,7 @@ import {
   type RacingCheckpoint,
   type RacingContract
 } from './racingContracts';
-import { generateRacingTrackGeometry, type RacingTrackGeometry } from './racingTrack';
+import { generateRacingTrackGeometry, projectRacingTrackPosition, type RacingTrackGeometry } from './racingTrack';
 import {
   createRacingVehicleState,
   resetRacingVehicleState,
@@ -33,6 +33,8 @@ export interface RacingRuntime {
   elapsedSec: number;
   accumulatorSec: number;
   droppedTimeSec: number;
+  lateralOffsetM: number;
+  offTrack: boolean;
 }
 
 export const RACING_MAX_STEPS_PER_FRAME = 5;
@@ -73,7 +75,9 @@ export function createRacingRuntime(contract: RacingContract): RacingRuntime {
     totalDistanceM: 0,
     elapsedSec: 0,
     accumulatorSec: 0,
-    droppedTimeSec: 0
+    droppedTimeSec: 0,
+    lateralOffsetM: 0,
+    offTrack: false
   };
 }
 
@@ -99,36 +103,78 @@ export function tickRacingRuntime(
 
   let steps = 0;
   while (runtime.accumulatorSec + 1e-9 >= RACING_FIXED_DT && steps < RACING_MAX_STEPS_PER_FRAME) {
+    const previousDistanceM = runtime.distanceOnLapM;
+    const previousProjection = projectRacingTrackPosition(
+      runtime.track,
+      runtime.vehicle.x,
+      runtime.vehicle.z
+    );
     stepRacingVehicle(
       runtime.vehicle,
       input,
       runtime.handling,
-      runtime.checkpoints[runtime.checkpointIndex]?.surface ?? runtime.defaultSurface
+      previousProjection.surface ?? runtime.defaultSurface
     );
+    const projection = projectRacingTrackPosition(
+      runtime.track,
+      runtime.vehicle.x,
+      runtime.vehicle.z
+    );
+
+    // Keep the vehicle inside the drivable ribbon. This is a deterministic
+    // soft barrier, not a substitute for future rigid-body barrier collision.
+    const maximumLateralOffset = Math.max(0.5, runtime.track.roadWidthM * 0.5 - 0.75);
+    runtime.offTrack = Math.abs(projection.lateralOffsetM) > maximumLateralOffset;
+    runtime.lateralOffsetM = Math.max(
+      -maximumLateralOffset,
+      Math.min(maximumLateralOffset, projection.lateralOffsetM)
+    );
+    if (runtime.offTrack) {
+      const rightX = Math.cos(projection.headingRad);
+      const rightZ = -Math.sin(projection.headingRad);
+      runtime.vehicle.x = projection.x + rightX * runtime.lateralOffsetM;
+      runtime.vehicle.z = projection.z + rightZ * runtime.lateralOffsetM;
+      runtime.vehicle.speedMps *= 0.92;
+      runtime.vehicle.lateralSpeedMps *= 0.35;
+    }
+
     runtime.status = 'racing';
     runtime.elapsedSec += RACING_FIXED_DT;
 
-    const forwardDistance = Math.max(0, runtime.vehicle.speedMps) * RACING_FIXED_DT;
-    runtime.distanceOnLapM += forwardDistance;
-    runtime.totalDistanceM += forwardDistance;
+    let distanceDelta = projection.distanceM - previousDistanceM;
+    let completedLap = false;
+    if (distanceDelta < -runtime.routeLengthM * 0.5) {
+      distanceDelta += runtime.routeLengthM;
+      completedLap = true;
+    } else if (distanceDelta > runtime.routeLengthM * 0.5) {
+      distanceDelta -= runtime.routeLengthM;
+    }
+
+    // Reverse movement and implausible projection jumps never award progress.
+    const maximumStepDistance = Math.max(2, Math.abs(runtime.vehicle.speedMps) * RACING_FIXED_DT * 2 + 0.5);
+    const acceptedDistance = distanceDelta > 0
+      ? Math.min(distanceDelta, maximumStepDistance)
+      : 0;
+    runtime.totalDistanceM += acceptedDistance;
+    runtime.distanceOnLapM = projection.distanceM;
+
+    if (completedLap && acceptedDistance > 0) {
+      if (runtime.currentLap >= runtime.lapsTarget) {
+        runtime.status = 'finished';
+        runtime.distanceOnLapM = runtime.routeLengthM;
+        runtime.totalDistanceM = runtime.routeLengthM * runtime.lapsTarget;
+        runtime.accumulatorSec = 0;
+      } else {
+        runtime.currentLap++;
+        runtime.checkpointIndex = 0;
+      }
+    }
 
     while (
       runtime.checkpointIndex < runtime.checkpoints.length &&
       runtime.distanceOnLapM >= runtime.checkpoints[runtime.checkpointIndex].distanceM
     ) {
       runtime.checkpointIndex++;
-    }
-
-    if (runtime.distanceOnLapM >= runtime.routeLengthM) {
-      runtime.distanceOnLapM -= runtime.routeLengthM;
-      if (runtime.currentLap >= runtime.lapsTarget) {
-        runtime.status = 'finished';
-        runtime.distanceOnLapM = runtime.routeLengthM;
-        runtime.accumulatorSec = 0;
-      } else {
-        runtime.currentLap++;
-        runtime.checkpointIndex = 0;
-      }
     }
 
     runtime.accumulatorSec = Math.max(0, runtime.accumulatorSec - RACING_FIXED_DT);
@@ -149,6 +195,8 @@ export function getRacingProgress01(runtime: RacingRuntime): number {
 export function resetRacingRuntime(runtime: RacingRuntime): void {
   const start = runtime.track.centerline[0];
   resetRacingVehicleState(runtime.vehicle, start.x, start.z, start.headingRad);
+  runtime.lateralOffsetM = 0;
+  runtime.offTrack = false;
   runtime.status = 'ready';
   runtime.currentLap = 1;
   runtime.checkpointIndex = 0;
