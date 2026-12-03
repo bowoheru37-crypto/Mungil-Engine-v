@@ -213,3 +213,77 @@ export function generateRacingTrackGeometry(contract: RacingContract): RacingTra
     bounds
   };
 }
+
+
+export interface RacingTrackProjection {
+  x: number;
+  z: number;
+  distanceM: number;
+  lateralOffsetM: number;
+  headingRad: number;
+  surface: RacingSurface;
+  segmentIndex: number;
+}
+
+/**
+ * Projects a world position onto the closest centerline segment.
+ * The bounded track has at most 128 segments, so this allocation-free scan is
+ * predictable and suitable for the fixed-step runtime on low-end devices.
+ * Positive lateral offsets are to the vehicle's right of the route direction.
+ */
+export function projectRacingTrackPosition(
+  track: RacingTrackGeometry,
+  x: number,
+  z: number
+): RacingTrackProjection {
+  const points = track.centerline;
+  let bestDistanceSq = Number.POSITIVE_INFINITY;
+  let bestX = points[0].x;
+  let bestZ = points[0].z;
+  let bestDistanceM = 0;
+  let bestLateral = 0;
+  let bestHeading = points[0].headingRad;
+  let bestSurface = points[0].surface;
+  let bestSegment = 0;
+
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const lengthSq = dx * dx + dz * dz;
+    if (lengthSq <= 1e-12) continue;
+
+    const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / lengthSq));
+    const projectedX = a.x + dx * t;
+    const projectedZ = a.z + dz * t;
+    const offsetX = x - projectedX;
+    const offsetZ = z - projectedZ;
+    const distanceSq = offsetX * offsetX + offsetZ * offsetZ;
+
+    if (distanceSq < bestDistanceSq) {
+      const segmentLength = Math.sqrt(lengthSq);
+      const heading = Math.atan2(dx, dz);
+      const rightX = dz / segmentLength;
+      const rightZ = -dx / segmentLength;
+      bestDistanceSq = distanceSq;
+      bestX = projectedX;
+      bestZ = projectedZ;
+      bestDistanceM = a.distanceM + (b.distanceM - a.distanceM) * t;
+      bestLateral = offsetX * rightX + offsetZ * rightZ;
+      bestHeading = heading;
+      bestSurface = a.surface;
+      bestSegment = i;
+    }
+  }
+
+  return {
+    x: bestX,
+    z: bestZ,
+    distanceM: bestDistanceM,
+    lateralOffsetM: bestLateral,
+    headingRad: bestHeading,
+    surface: bestSurface,
+    segmentIndex: bestSegment
+  };
+}
