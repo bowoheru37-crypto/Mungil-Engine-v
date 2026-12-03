@@ -36,3 +36,20 @@ test('same seed and prompt produce deterministic racing contract; changed seed v
   assert.deepEqual(first.racingContract, replay.racingContract);
   assert.notDeepEqual(first.racingContract?.route.checkpoints, varied.racingContract?.route.checkpoints);
 });
+
+test('Indonesian racing prompt resolves vehicle, event, biome and controls', () => {
+  const blueprint = MeshAndBlueprintGenerators.generateCompleteGameBlueprint(
+    2026,
+    'Buat game balap motor simulasi di pegunungan 3 km, 4 putaran, 2 lawan AI, kamera kokpit, kontrol layar sentuh.'
+  );
+  assert.equal(blueprint.genreId, 'racing');
+  assert.ok(blueprint.racingContract);
+  assert.equal(blueprint.racingContract.vehicleClass, 'motorcycle');
+  assert.equal(blueprint.racingContract.handling, 'simulation');
+  assert.equal(blueprint.racingContract.route.biome, 'mountain');
+  assert.equal(blueprint.racingContract.route.lengthM, 3_000);
+  assert.equal(blueprint.racingContract.laps, 4);
+  assert.equal(blueprint.racingContract.aiRivals, 2);
+  assert.equal(blueprint.racingContract.camera, 'cockpit');
+  assert.equal(blueprint.racingContract.controls, 'touch');
+});
