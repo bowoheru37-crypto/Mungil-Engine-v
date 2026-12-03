@@ -367,7 +367,7 @@ export const MeshAndBlueprintGenerators = {
     const hybridMode: HybridRender5Mode =
       hasPositiveKeyword(q, 'raycast') || hasPositiveKeyword(q, 'fps')
         ? 'raycast_pseudo3d'
-        : hasPositiveKeyword(q, 'mode-7') || hasPositiveKeyword(q, 'race') || hasPositiveKeyword(q, 'racing') || hasPositiveKeyword(q, 'racer') || hasPositiveKeyword(q, 'kart') || hasPositiveKeyword(q, 'turbo')
+        : hasPositiveKeyword(q, 'mode-7') || hasPositiveKeyword(q, 'race') || hasPositiveKeyword(q, 'racing') || hasPositiveKeyword(q, 'racer') || hasPositiveKeyword(q, 'balap') || hasPositiveKeyword(q, 'kart') || hasPositiveKeyword(q, 'turbo')
           ? 'mode7_voxel'
           : hasPositiveKeyword(q, 'isometric') || hasPositiveKeyword(q, 'iso') || enginePattern === 'rpgmaker'
             ? 'isometric_painter'
