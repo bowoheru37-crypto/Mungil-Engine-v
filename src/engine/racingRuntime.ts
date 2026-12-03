@@ -90,8 +90,8 @@ export function advanceRacingRouteProgress(
   runtime: RacingRuntime,
   projectedDistanceM: number,
   physicalDisplacementM: number
-): void {
-  if (runtime.status === 'finished') return;
+): boolean {
+  if (runtime.status === 'finished') return true;
   const distance = Number.isFinite(projectedDistanceM)
     ? Math.max(0, Math.min(runtime.routeLengthM, projectedDistanceM))
     : runtime.distanceOnLapM;
@@ -131,6 +131,7 @@ export function advanceRacingRouteProgress(
   ) {
     runtime.checkpointIndex++;
   }
+  return runtime.status === 'finished';
 }
 
 /**
@@ -197,11 +198,11 @@ export function tickRacingRuntime(
       runtime.vehicle.x - previousX,
       runtime.vehicle.z - previousZ
     );
-    advanceRacingRouteProgress(runtime, projection.distanceM, physicalDisplacement);
+    const raceFinished = advanceRacingRouteProgress(runtime, projection.distanceM, physicalDisplacement);
 
     runtime.accumulatorSec = Math.max(0, runtime.accumulatorSec - RACING_FIXED_DT);
     steps++;
-    if (runtime.status === 'finished') break;
+    if (raceFinished) break;
   }
   return steps;
 }
