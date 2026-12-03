@@ -49,6 +49,7 @@ test('Indonesian racing prompt resolves vehicle, event, biome and controls', () 
   assert.equal(blueprint.racingContract.vehicleClass, 'motorcycle');
   assert.equal(blueprint.racingContract.handling, 'simulation');
   assert.equal(blueprint.racingContract.route.biome, 'mountain');
+  assert.equal(blueprint.racingContract.route.checkpoints[0].surface, 'gravel');
   assert.equal(blueprint.racingContract.route.lengthM, 3_000);
   assert.equal(blueprint.racingContract.laps, 4);
   assert.equal(blueprint.racingContract.aiRivals, 2);
