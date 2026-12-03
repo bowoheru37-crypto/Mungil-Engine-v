@@ -62,3 +62,14 @@ test('reset mutates existing state and clears all motion', () => {
   assert.equal(state, reference);
   assert.deepEqual(state, { x: 10, z: 20, headingRad: Math.PI / 2, speedMps: 0, lateralSpeedMps: 0 });
 });
+
+test('braking while reversing reduces reverse speed toward zero', () => {
+  const state = createRacingVehicleState();
+  for (let i = 0; i < 120; i++) {
+    stepRacingVehicle(state, { throttle: 0, brake: 1, steer: 0, handbrake: false });
+  }
+  const reverseSpeed = state.speedMps;
+  assert.ok(reverseSpeed < 0);
+  stepRacingVehicle(state, { throttle: 0, brake: 1, steer: 0, handbrake: false });
+  assert.ok(state.speedMps > reverseSpeed);
+});
