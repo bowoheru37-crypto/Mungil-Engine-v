@@ -109,7 +109,7 @@ export function stepRacingVehicle(
 
   const speedRatio = Math.min(1, Math.abs(speed) / Math.max(1, maxForward));
   const reverseSign = speed < -0.1 ? -1 : 1;
-  const yawRate = steer * steeringResponse * (0.18 + speedRatio * 1.35) * grip * reverseSign;
+  const yawRate = steer * steeringResponse * speedRatio * 1.53 * grip * reverseSign;
   heading = normalizeAngle(heading + yawRate * RACING_FIXED_DT);
 
   const lateralTarget = -steer * Math.abs(speed) * (handbrake ? 0.62 : handling === 'drift' ? 0.34 : 0.12);
