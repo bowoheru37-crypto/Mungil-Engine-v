@@ -300,6 +300,40 @@ export const BytecodeVm = {
       i += 2;
     }
     return new TextDecoder().decode(new Uint8Array(out));
+  },
+
+  packTilesBase36(tiles: ArrayLike<number>): string {
+    let out = '';
+    let i = 0;
+    while (i < tiles.length) {
+      const rawVal = Number(tiles[i] ?? 0);
+      const value = Number.isFinite(rawVal) ? Math.min(35, Math.max(0, Math.floor(rawVal))) : 0;
+      let n = 1;
+      while (i + n < tiles.length && Number(tiles[i + n] ?? 0) === value && n < 35) {
+        n++;
+      }
+      out += n.toString(36) + value.toString(36);
+      i += n;
+    }
+    return out;
+  },
+
+  unpackTilesBase36(packed: string, length: number): Uint8Array {
+    const safeLen = Math.max(0, Math.min(16_384, Math.floor(length)));
+    const tiles = new Uint8Array(safeLen);
+    let i = 0;
+    let cursor = 0;
+    while (i + 1 < packed.length && cursor < safeLen) {
+      const n = parseInt(packed[i] ?? '1', 36);
+      const val = parseInt(packed[i + 1] ?? '0', 36);
+      const count = Number.isFinite(n) ? Math.max(1, n) : 1;
+      const id = Number.isFinite(val) ? Math.max(0, Math.min(255, val)) : 0;
+      for (let k = 0; k < count && cursor < safeLen; k++) {
+        tiles[cursor++] = id;
+      }
+      i += 2;
+    }
+    return tiles;
   }
 };
 

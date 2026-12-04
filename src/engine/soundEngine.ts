@@ -84,6 +84,8 @@ class SoundEngineService {
   private bgmTimer: number | null = null;
   private bgmStep = 0;
   private lastUiHoverMs = 0;
+  private activeVoices = 0;
+  private maxConcurrentVoices = 8;
   private readonly pendingSfxTimers = new Set<number>();
   private static readonly MAX_PENDING_SFX_TIMERS = 64;
 
@@ -162,6 +164,16 @@ class SoundEngineService {
     if (opts.preferredWave && ['sine', 'square', 'sawtooth', 'triangle'].includes(opts.preferredWave)) {
       this.preferredWave = opts.preferredWave;
     }
+  }
+
+  setMaxVoices(maxVoices: number): void {
+    if (Number.isFinite(maxVoices)) {
+      this.maxConcurrentVoices = Math.min(24, Math.max(4, Math.floor(maxVoices)));
+    }
+  }
+
+  getActiveVoices(): number {
+    return this.activeVoices;
   }
 
   suspend(): void {
@@ -417,6 +429,7 @@ class SoundEngineService {
     startTime: number,
     pan = 0
   ): void {
+    if (this.activeVoices >= this.maxConcurrentVoices) return;
     try {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
@@ -438,7 +451,9 @@ class SoundEngineService {
         osc.connect(gain);
         gain.connect(targetOut);
       }
+      this.activeVoices++;
       osc.onended = () => {
+        this.activeVoices = Math.max(0, this.activeVoices - 1);
         try {
           osc.onended = null;
           osc.disconnect();
@@ -451,7 +466,7 @@ class SoundEngineService {
       osc.start(startTime);
       osc.stop(startTime + durationSec + 0.01);
     } catch {
-      // Safe no-op if audio context is blocked before user gesture
+      this.activeVoices = Math.max(0, this.activeVoices - 1);
     }
   }
 }

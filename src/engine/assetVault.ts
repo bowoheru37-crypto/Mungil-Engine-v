@@ -50,7 +50,13 @@ const UNSAFE_PATTERNS: RegExp[] = [
   /"prototype"\s*:/i
 ];
 
+const ZERO_WIDTH_OR_CONTROL = /[\u200B-\u200D\uFEFF\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
+
 const BLOCKED_EXTENSIONS = /\.(html?|js|mjs|cjs|exe|bat|sh|vbs|ps1)$/i;
+
+export function stripHomoglyphsAndControl(input: string): string {
+  return input.replace(ZERO_WIDTH_OR_CONTROL, '');
+}
 
 export function getObjectDepth(value: unknown, depth = 0): number {
   if (depth > 16) return depth;
@@ -71,7 +77,7 @@ export function getObjectDepth(value: unknown, depth = 0): number {
 
 export function sanitizeQuarantineValue(val: unknown): unknown {
   if (typeof val === 'string') {
-    return val.replace(/[<>"'`]/g, '').trim().slice(0, 200);
+    return stripHomoglyphsAndControl(val).replace(/[<>"'`]/g, '').trim().slice(0, 200);
   }
   if (Array.isArray(val)) {
     return val.slice(0, 256).map((item) => sanitizeQuarantineValue(item));
@@ -80,7 +86,7 @@ export function sanitizeQuarantineValue(val: unknown): unknown {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
       if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-      const cleanKey = k.replace(/[<>"'`]/g, '').slice(0, 48);
+      const cleanKey = stripHomoglyphsAndControl(k).replace(/[<>"'`]/g, '').slice(0, 48);
       if (cleanKey) out[cleanKey] = sanitizeQuarantineValue(v);
     }
     return out;
@@ -558,3 +564,211 @@ export class AssetVaultStore {
 }
 
 export const SharedAssetVault = new AssetVaultStore(2 * 1024 * 1024);
+
+export interface GltfPreflightIssue {
+  severity: 'error' | 'warning';
+  code: string;
+  path: string;
+  message: string;
+}
+
+export interface GltfPreflightReport {
+  valid: boolean;
+  format: 'gltf' | 'glb' | 'unknown';
+  byteLength: number;
+  binBytes: number;
+  meshCount: number;
+  accessorCount: number;
+  bufferCount: number;
+  issues: GltfPreflightIssue[];
+}
+
+const GLTF_MAX_BYTES = 16 * 1024 * 1024;
+const GLTF_MAX_DEPTH = 32;
+const GLTF_MAX_ELEMENTS = 100_000;
+
+function readU32Le(bytes: Uint8Array, offset: number): number {
+  return (
+    (bytes[offset] |
+      (bytes[offset + 1] << 8) |
+      (bytes[offset + 2] << 16) |
+      (bytes[offset + 3] << 24)) >>> 0
+  );
+}
+
+function checkSafeGltfGraph(value: unknown, depth = 0, seen = new Set<unknown>()): boolean {
+  if (depth > GLTF_MAX_DEPTH) return false;
+  if (!value || typeof value !== 'object') return true;
+  if (seen.has(value)) return false;
+  seen.add(value);
+  let ok = true;
+  if (Array.isArray(value)) {
+    if (value.length > GLTF_MAX_ELEMENTS) {
+      ok = false;
+    } else {
+      for (let i = 0; i < value.length; i++) {
+        if (!checkSafeGltfGraph(value[i], depth + 1, seen)) {
+          ok = false;
+          break;
+        }
+      }
+    }
+  } else {
+    const descriptors = Object.getOwnPropertyDescriptors(value);
+    const keys = Object.keys(descriptors);
+    if (keys.length > GLTF_MAX_ELEMENTS) {
+      ok = false;
+    } else {
+      for (const key of keys) {
+        const desc = descriptors[key];
+        if (
+          key === '__proto__' ||
+          key === 'constructor' ||
+          key === 'prototype' ||
+          !('value' in desc) ||
+          desc.get ||
+          desc.set ||
+          !checkSafeGltfGraph(desc.value, depth + 1, seen)
+        ) {
+          ok = false;
+          break;
+        }
+      }
+    }
+  }
+  seen.delete(value);
+  return ok;
+}
+
+/**
+ * Validates glTF 2.0 JSON or GLB binary container before asset ingestion.
+ * Prevents prototype pollution, truncated GLB headers, and out-of-range buffer/accessor refs.
+ */
+export function preflightGltfOrGlb(input: string | Uint8Array): GltfPreflightReport {
+  const bytes = typeof input === 'string' ? new TextEncoder().encode(input) : input;
+  const issues: GltfPreflightIssue[] = [];
+  if (!bytes || bytes.byteLength === 0) {
+    issues.push({ severity: 'error', code: 'EMPTY_PAYLOAD', path: '/', message: 'Payload is empty.' });
+    return { valid: false, format: 'unknown', byteLength: 0, binBytes: 0, meshCount: 0, accessorCount: 0, bufferCount: 0, issues };
+  }
+  if (bytes.byteLength > GLTF_MAX_BYTES) {
+    issues.push({ severity: 'error', code: 'PAYLOAD_TOO_LARGE', path: '/', message: 'Exceeds 16 MB glTF cap.' });
+    return { valid: false, format: 'unknown', byteLength: bytes.byteLength, binBytes: 0, meshCount: 0, accessorCount: 0, bufferCount: 0, issues };
+  }
+
+  let format: 'gltf' | 'glb' = 'gltf';
+  let jsonText = '';
+  let binBytes = 0;
+
+  // GLB magic 'glTF' = 0x67 0x6c 0x54 0x46
+  if (bytes.length >= 4 && bytes[0] === 0x67 && bytes[1] === 0x6c && bytes[2] === 0x54 && bytes[3] === 0x46) {
+    format = 'glb';
+    if (bytes.length < 20 || readU32Le(bytes, 4) !== 2 || readU32Le(bytes, 8) !== bytes.length) {
+      issues.push({ severity: 'error', code: 'INVALID_GLB_HEADER', path: '/', message: 'Invalid GLB v2 header or length mismatch.' });
+      return { valid: false, format, byteLength: bytes.byteLength, binBytes: 0, meshCount: 0, accessorCount: 0, bufferCount: 0, issues };
+    }
+    let offset = 12;
+    let chunks = 0;
+    while (offset + 8 <= bytes.length && chunks++ < 32) {
+      const len = readU32Le(bytes, offset);
+      const type = readU32Le(bytes, offset + 4);
+      offset += 8;
+      if (len % 4 !== 0 || len > bytes.length - offset) {
+        issues.push({ severity: 'error', code: 'INVALID_GLB_CHUNK', path: `/chunks/${chunks}`, message: 'Truncated or unaligned GLB chunk.' });
+        break;
+      }
+      if (chunks === 1 && type !== 0x4e4f534a) {
+        issues.push({ severity: 'error', code: 'GLB_FIRST_NOT_JSON', path: '/chunks/0', message: 'First GLB chunk must be JSON.' });
+        break;
+      }
+      if (type === 0x4e4f534a && !jsonText) {
+        try {
+          jsonText = new TextDecoder('utf-8', { fatal: true })
+            .decode(bytes.subarray(offset, offset + len))
+            .replace(/[\u0000\u0020]+$/g, '');
+        } catch {
+          issues.push({ severity: 'error', code: 'INVALID_UTF8', path: '/chunks/0', message: 'Malformed UTF-8 in GLB JSON chunk.' });
+          break;
+        }
+      } else if (type === 0x004e4942) {
+        binBytes += len;
+      }
+      offset += len;
+    }
+  } else {
+    try {
+      jsonText = typeof input === 'string' ? input : new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+      issues.push({ severity: 'error', code: 'INVALID_UTF8', path: '/', message: 'Malformed UTF-8 in glTF payload.' });
+    }
+  }
+
+  if (!jsonText && issues.length === 0) {
+    issues.push({ severity: 'error', code: 'MISSING_JSON', path: '/', message: 'Missing glTF JSON body.' });
+  }
+
+  let parsed: Record<string, unknown> | null = null;
+  if (jsonText && issues.length === 0) {
+    if (/__proto__|"constructor"\s*:/.test(jsonText)) {
+      issues.push({ severity: 'error', code: 'POISONED_KEYS', path: '/', message: 'Disallowed __proto__ or constructor property.' });
+    } else {
+      try {
+        const raw = JSON.parse(jsonText) as unknown;
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !checkSafeGltfGraph(raw)) {
+          issues.push({ severity: 'error', code: 'UNSAFE_GRAPH', path: '/', message: 'glTF object graph invalid or exceeds bounds.' });
+        } else {
+          parsed = raw as Record<string, unknown>;
+        }
+      } catch {
+        issues.push({ severity: 'error', code: 'JSON_PARSE_ERROR', path: '/', message: 'Failed to parse glTF JSON.' });
+      }
+    }
+  }
+
+  let meshCount = 0;
+  let accessorCount = 0;
+  let bufferCount = 0;
+
+  if (parsed) {
+    const asset = parsed.asset as Record<string, unknown> | undefined;
+    const version = typeof asset?.version === 'string' ? asset.version : '';
+    if (!version.startsWith('2.')) {
+      issues.push({ severity: 'error', code: 'UNSUPPORTED_VERSION', path: '/asset/version', message: `Expected glTF 2.x, got "${version}".` });
+    }
+    const meshes = Array.isArray(parsed.meshes) ? parsed.meshes : [];
+    const accessors = Array.isArray(parsed.accessors) ? parsed.accessors : [];
+    const bufferViews = Array.isArray(parsed.bufferViews) ? parsed.bufferViews : [];
+    const buffers = Array.isArray(parsed.buffers) ? parsed.buffers : [];
+    meshCount = meshes.length;
+    accessorCount = accessors.length;
+    bufferCount = buffers.length;
+
+    for (let i = 0; i < accessors.length; i++) {
+      const acc = accessors[i] as Record<string, unknown> | undefined;
+      if (acc && typeof acc.bufferView === 'number') {
+        if (!Number.isInteger(acc.bufferView) || acc.bufferView < 0 || acc.bufferView >= bufferViews.length) {
+          issues.push({ severity: 'error', code: 'ACCESSOR_OOB', path: `/accessors/${i}/bufferView`, message: 'Accessor references missing bufferView.' });
+        }
+      }
+    }
+    for (let i = 0; i < bufferViews.length; i++) {
+      const bv = bufferViews[i] as Record<string, unknown> | undefined;
+      if (bv && typeof bv.buffer === 'number') {
+        if (!Number.isInteger(bv.buffer) || bv.buffer < 0 || bv.buffer >= buffers.length) {
+          issues.push({ severity: 'error', code: 'BUFFERVIEW_OOB', path: `/bufferViews/${i}/buffer`, message: 'BufferView references missing buffer.' });
+        }
+      }
+    }
+  }
+
+  return {
+    valid: issues.every((iss) => iss.severity !== 'error'),
+    format,
+    byteLength: bytes.byteLength,
+    binBytes,
+    meshCount,
+    accessorCount,
+    bufferCount,
+    issues
+  };
+}

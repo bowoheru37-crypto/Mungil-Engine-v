@@ -12,6 +12,14 @@ import {
   StyleOverrides,
   WeatherKind
 } from '../engine/types';
+import {
+  drawCachedPixelSprite,
+  HERO_IDLE_FRAMES,
+  HERO_JUMP_FRAMES,
+  HERO_RUN_FRAMES,
+  HOPPER_FRAMES,
+  MOTH_FRAMES
+} from './pixelSprites';
 
 function roundRectPath(
   ctx: CanvasRenderingContext2D,
@@ -374,6 +382,15 @@ export const GameCanvasRenderers = {
     const camX = world.cameraX;
     const tSec = world.time;
     const diurnal = evaluateDiurnalClimate(tSec, weather);
+    const shakeScale = editorConfig?.camera.shakeScale ?? 1;
+    const shakeMag = world.trauma * world.trauma * 7.5 * shakeScale;
+    const shakeX = shakeMag > 0.1 ? Math.sin(tSec * 67) * shakeMag : 0;
+    const shakeY = shakeMag > 0.1 ? Math.cos(tSec * 53) * shakeMag : 0;
+
+    ctx.save();
+    if (shakeMag > 0.1) {
+      ctx.translate(shakeX, shakeY);
+    }
 
     const skyTopHex = world.level === 3 ? '#090414' : world.level === 2 ? '#0c192c' : style.palette[0];
     const skyBotHex = world.level === 3 ? '#1e1038' : world.level === 2 ? '#1b365d' : style.palette[5];
@@ -517,10 +534,19 @@ export const GameCanvasRenderers = {
     }
 
     // Enemies
+    const usePixelSprites = style.id === 'pixel' || style.id === 'retro';
     for (const e of world.enemies) {
       const ex = sx(e.x);
       const ey = sy(e.y);
       if (ex < -60 || ex > w + 60) continue;
+      if (usePixelSprites && (e.archetype === 'slime' || e.archetype === 'wisp') && e.hurtFlash <= 0 && e.koProgress < 0.99) {
+        const isWisp = e.archetype === 'wisp';
+        const frames = isWisp ? MOTH_FRAMES : HOPPER_FRAMES;
+        const fIdx = Math.floor(tSec * (isWisp ? 10 : 6)) % frames.length;
+        const frameKey = `${isWisp ? 'moth' : 'hopper'}_${fIdx}`;
+        drawCachedPixelSprite(ctx, frames[fIdx], frameKey, ex, ey, e.h * scale * 1.15, e.vx < 0);
+        continue;
+      }
       this.drawEnemyEntity(
         ctx,
         e.archetype,
@@ -655,24 +681,42 @@ export const GameCanvasRenderers = {
           }
         : null;
     if (world.simKind !== 'PONG') {
+      const usePixelHero =
+        (style.id === 'pixel' || style.id === 'retro') &&
+        renderMode !== '3D-Stack' &&
+        editorConfig?.character.dimension !== '3D-Stack' &&
+        !world.customCharacter?.spriteGrid?.length;
       ctx.save();
       ctx.translate(px, py);
       ctx.scale(squashX, stretchY);
-      this.drawBowoCharacter(
-        ctx,
-        0,
-        0,
-        28 * scale * charScale,
-        style,
-        world.player.animState,
-        world.player.facing,
-        tSec,
-        renderMode === '3D-Stack' || editorConfig?.character.dimension === '3D-Stack',
-        Math.sin(tSec * 2) * 0.35,
-        world.player.cloakSpring.angle1 * (editorConfig?.character.cloakLength ?? 1),
-        overrides,
-        charRenderSpec
-      );
+      if (usePixelHero) {
+        const pose = world.player.animState;
+        const bank =
+          pose === 'jump' || pose === 'fall'
+            ? HERO_JUMP_FRAMES
+            : pose === 'walk' || pose === 'dash'
+              ? HERO_RUN_FRAMES
+              : HERO_IDLE_FRAMES;
+        const frameIdx = Math.floor(tSec * (pose === 'walk' || pose === 'dash' ? 9 : 3.5)) % bank.length;
+        const prefix = pose === 'jump' || pose === 'fall' ? 'hjump' : pose === 'walk' || pose === 'dash' ? 'hrun' : 'hidle';
+        drawCachedPixelSprite(ctx, bank[frameIdx], `${prefix}_${frameIdx}`, 0, -2 * scale, 42 * scale * charScale, world.player.facing < 0);
+      } else {
+        this.drawBowoCharacter(
+          ctx,
+          0,
+          0,
+          28 * scale * charScale,
+          style,
+          world.player.animState,
+          world.player.facing,
+          tSec,
+          renderMode === '3D-Stack' || editorConfig?.character.dimension === '3D-Stack',
+          Math.sin(tSec * 2) * 0.35,
+          world.player.cloakSpring.angle1 * (editorConfig?.character.cloakLength ?? 1),
+          overrides,
+          charRenderSpec
+        );
+      }
       ctx.restore();
     }
 
@@ -695,6 +739,55 @@ export const GameCanvasRenderers = {
       ctx.beginPath();
       ctx.arc(sx(world.particles.x[i]), sy(world.particles.y[i]), world.particles.size[i] * scale, 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    // Zero-shadowBlur Dynamic Point Lights (capped <= 8 visible on mobile when glow enabled)
+    if (overrides.glow && world.lights.count > 0) {
+      let drawnLights = 0;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < world.lights.count && drawnLights < 8; i++) {
+        const lx = sx(world.lights.x[i]);
+        const ly = sy(world.lights.y[i]);
+        const lr = world.lights.radius[i] * scale;
+        if (lx + lr < -24 || lx - lr > w + 24) continue;
+        const [r, g, b] = ArtStyles.parseHexRgb(world.lights.colorHex[i]);
+        const alpha = world.lights.intensity[i];
+        const lGrad = ctx.createRadialGradient(lx, ly, 2, lx, ly, lr);
+        lGrad.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(3)})`);
+        lGrad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
+        ctx.fillStyle = lGrad;
+        ctx.beginPath();
+        ctx.arc(lx, ly, lr, 0, Math.PI * 2);
+        ctx.fill();
+        drawnLights++;
+      }
+      ctx.restore();
+    }
+
+    // Zero-GC Floating Combat & Pickup Text
+    if (world.floaters.activeCount() > 0) {
+      ctx.font = `bold ${Math.max(10, Math.round(12 * scale))}px sans-serif`;
+      ctx.textAlign = 'center';
+      for (let i = 0; i < world.floaters.capacity; i++) {
+        if (!world.floaters.active[i]) continue;
+        const alpha = Math.min(1, Math.max(0, world.floaters.life[i] / world.floaters.maxLife[i]));
+        const fx = sx(world.floaters.x[i]);
+        const fy = sy(world.floaters.y[i]);
+        const txt = world.floaters.text[i];
+        const kind = world.floaters.kind[i];
+        ctx.fillStyle = `rgba(0, 0, 0, ${(alpha * 0.75).toFixed(3)})`;
+        ctx.fillText(txt, fx + 1, fy + 1);
+        ctx.fillStyle =
+          kind === 1
+            ? `rgba(253, 224, 71, ${alpha.toFixed(3)})`
+            : kind === 2
+              ? `rgba(251, 191, 36, ${alpha.toFixed(3)})`
+              : kind === 3
+                ? `rgba(52, 211, 153, ${alpha.toFixed(3)})`
+                : `rgba(251, 113, 133, ${alpha.toFixed(3)})`;
+        ctx.fillText(txt, fx, fy);
+      }
     }
 
     // Weather overlay
@@ -735,6 +828,8 @@ export const GameCanvasRenderers = {
         ctx.strokeRect(sx(e.x - e.w * 0.5), sy(e.y - e.h * 0.5), e.w * scale, e.h * scale);
       }
     }
+
+    ctx.restore();
 
     if (overrides.scanline) {
       ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';

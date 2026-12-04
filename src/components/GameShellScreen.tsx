@@ -245,6 +245,10 @@ export const GameShellScreen: React.FC = () => {
     };
   }, [markV4Checkpoint, showBanner]);
 
+  useEffect(() => {
+    SoundEngine.setMaxVoices(state.deviceProfile.activeTier === 'eco' ? 6 : 12);
+  }, [state.deviceProfile.activeTier]);
+
   // Recording elapsed timer (max 10s)
   useEffect(() => {
     if (!recordingClip) {

@@ -607,6 +607,10 @@ export const AiMcpAgent = {
     if (q.includes('apk') || q.includes('android') || q.includes('export')) {
       return ['Tab Export menyediakan Android APK Build Pack + Playable HTML5 + MPAK7 RLE .pak dan SEO manifest.', 'export'];
     }
+    const kbMatches = SharedKnowledgeBase.search(q, [], 1);
+    if (kbMatches.length > 0) {
+      return [`[KB] ${kbMatches[0].title}: ${kbMatches[0].content}`, 'lab'];
+    }
     return ['Qolbu AI siap membantu! Gunakan Scene untuk Fisika/Grup/Collider, AI & MCP untuk Wizard game baru, atau Arena AI untuk bermain bersama AI.', 'agent'];
   },
 
@@ -640,3 +644,190 @@ export const AiMcpAgent = {
     return [ans, 'mcp.explain_engine', tab];
   }
 };
+
+export type KnowledgeEntryKind = 'fact' | 'decision' | 'pattern' | 'pitfall' | 'reference' | 'skill-note';
+
+export interface KnowledgeEntry {
+  id: string;
+  kind: KnowledgeEntryKind;
+  title: string;
+  content: string;
+  tags: ReadonlyArray<string>;
+  sourceUrl?: string;
+  confidence: number;
+  createdAt: number;
+  updatedAt: number;
+  hits: number;
+}
+
+const KB_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
+const KB_KINDS = new Set<KnowledgeEntryKind>(['fact', 'decision', 'pattern', 'pitfall', 'reference', 'skill-note']);
+
+function isSafeHttpUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return (url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+function isNormalizedKbText(value: unknown, max: number): value is string {
+  return (
+    typeof value === 'string' &&
+    value.trim().length > 0 &&
+    value.length <= max &&
+    !/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(value)
+  );
+}
+
+/**
+ * Bounded on-device Agent Knowledge Base (256 entries / 256 KB max) with URL & control-char validation.
+ */
+export class AgentKnowledgeBase {
+  private readonly entries = new Map<string, KnowledgeEntry>();
+  readonly maxEntries: number;
+  readonly maxBytes: number;
+  readonly maxEntryBytes = 8192;
+  readonly maxTags = 16;
+
+  constructor(limits: { maxEntries?: number; maxBytes?: number } = {}) {
+    this.maxEntries = Math.min(4096, Math.max(4, Math.floor(limits.maxEntries ?? 256)));
+    this.maxBytes = Math.max(1024, Math.floor(limits.maxBytes ?? 256 * 1024));
+  }
+
+  get size(): number {
+    return this.entries.size;
+  }
+
+  get bytes(): number {
+    let total = 0;
+    this.entries.forEach((e) => {
+      total += JSON.stringify(e).length * 2;
+    });
+    return total;
+  }
+
+  add(input: Omit<KnowledgeEntry, 'hits'> & { hits?: number }): { ok: true; value: KnowledgeEntry } | { ok: false; error: string } {
+    if (!input || typeof input !== 'object') return { ok: false, error: 'INVALID_KNOWLEDGE_ENTRY' };
+    if (
+      !KB_ID_RE.test(input.id) ||
+      !KB_KINDS.has(input.kind) ||
+      !isNormalizedKbText(input.title, 160) ||
+      !isNormalizedKbText(input.content, 6000) ||
+      !Array.isArray(input.tags) ||
+      input.tags.length > this.maxTags ||
+      input.tags.some((t) => !isNormalizedKbText(t, 32)) ||
+      !Number.isFinite(input.confidence) ||
+      input.confidence < 0 ||
+      input.confidence > 1 ||
+      !Number.isFinite(input.createdAt) ||
+      !Number.isFinite(input.updatedAt) ||
+      input.updatedAt < input.createdAt ||
+      (input.sourceUrl !== undefined && (typeof input.sourceUrl !== 'string' || !isSafeHttpUrl(input.sourceUrl)))
+    ) {
+      return { ok: false, error: 'INVALID_KNOWLEDGE_ENTRY' };
+    }
+    const entry: KnowledgeEntry = {
+      ...input,
+      tags: Array.from(new Set(input.tags)),
+      hits: Number.isSafeInteger(input.hits) && (input.hits ?? 0) >= 0 ? input.hits! : 0
+    };
+    const entrySize = JSON.stringify(entry).length * 2;
+    if (entrySize > this.maxEntryBytes) return { ok: false, error: 'KNOWLEDGE_ENTRY_TOO_LARGE' };
+
+    const prev = this.entries.get(entry.id);
+    this.entries.delete(entry.id);
+    this.entries.set(entry.id, entry);
+    while (this.entries.size > this.maxEntries || this.bytes > this.maxBytes) {
+      const oldest = this.entries.keys().next().value;
+      if (!oldest || oldest === entry.id) {
+        if (prev) this.entries.set(prev.id, prev);
+        else this.entries.delete(entry.id);
+        return { ok: false, error: 'KNOWLEDGE_BUDGET_EXCEEDED' };
+      }
+      this.entries.delete(oldest);
+    }
+    return { ok: true, value: entry };
+  }
+
+  search(query: string, tags: string[] = [], limit = 8): KnowledgeEntry[] {
+    if (!isNormalizedKbText(query, 256) || !Number.isInteger(limit) || limit < 1 || limit > 32) return [];
+    const terms = query.toLowerCase().split(/[^a-z0-9_+-]+/).filter(Boolean);
+    const reqTags = new Set(tags.map((t) => t.toLowerCase()));
+    const scored: Array<{ entry: KnowledgeEntry; score: number }> = [];
+    this.entries.forEach((entry) => {
+      if (reqTags.size > 0 && !entry.tags.some((t) => reqTags.has(t.toLowerCase()))) return;
+      const hay = `${entry.title} ${entry.content} ${entry.tags.join(' ')}`.toLowerCase();
+      let matches = 0;
+      for (const term of terms) {
+        if (hay.includes(term)) matches++;
+      }
+      if (matches > 0) {
+        scored.push({ entry, score: matches * 2 + entry.confidence });
+      }
+    });
+    scored.sort((a, b) => b.score - a.score || b.entry.updatedAt - a.entry.updatedAt);
+    return scored.slice(0, limit).map((s) => s.entry);
+  }
+
+  list(limit = 16): KnowledgeEntry[] {
+    return Array.from(this.entries.values()).slice(-limit).reverse();
+  }
+}
+
+export const SharedKnowledgeBase = new AgentKnowledgeBase({ maxEntries: 256, maxBytes: 256 * 1024 });
+[
+  {
+    id: 'kb_itel_a70_eco',
+    kind: 'decision' as const,
+    title: 'Itel A70 30 FPS Eco Budget',
+    content: 'Cap DPR <= 1.25, disable shadowBlur on Eco, keep draw calls <= 35, and use pre-allocated pools.',
+    tags: ['mobile', 'itel-a70', 'eco', 'performance'],
+    confidence: 0.98,
+    createdAt: 1,
+    updatedAt: 1
+  },
+  {
+    id: 'kb_platformer_feel',
+    kind: 'pattern' as const,
+    title: 'Coyote Time + Asymmetric Fall Gravity',
+    content: '110ms coyote window, 120ms jump buffer, jump-cut velocity damp on release, and 1.45x downward gravity for crisp feel.',
+    tags: ['platformer', 'physics', 'coyote', 'feel'],
+    confidence: 0.96,
+    createdAt: 1,
+    updatedAt: 1
+  },
+  {
+    id: 'kb_gltf_quarantine',
+    kind: 'pitfall' as const,
+    title: 'glTF/GLB Preflight & Quarantine',
+    content: 'Validate GLB magic header, reject __proto__/constructor poisoning, check accessor bounds, and strip zero-width homoglyphs.',
+    tags: ['security', 'gltf', 'quarantine', '3d'],
+    confidence: 0.97,
+    createdAt: 1,
+    updatedAt: 1
+  },
+  {
+    id: 'kb_sprite_atlas',
+    kind: 'pattern' as const,
+    title: 'Shelf-Packed Sprite Atlas & Base-36 Tile RLE',
+    content: 'Pack sprite frames onto 512px shelves (Eco cap <=1024px) and compress tile grids via base-36 RLE tokens.',
+    tags: ['atlas', 'sprite', 'compression', 'tilemap'],
+    confidence: 0.95,
+    createdAt: 1,
+    updatedAt: 1
+  },
+  {
+    id: 'kb_sunda_preset',
+    kind: 'reference' as const,
+    title: 'Rumah Adat Sunda Mistis Architectural Preset',
+    content: 'Low-poly Julang Ngapak gabled timber/bamboo house preset (<= 96 tris) with batu candi plinth and mistis palette.',
+    tags: ['sunda', 'architecture', '3d', 'biome'],
+    confidence: 0.94,
+    createdAt: 1,
+    updatedAt: 1
+  }
+].forEach((seed) => {
+  SharedKnowledgeBase.add(seed);
+});

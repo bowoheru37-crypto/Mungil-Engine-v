@@ -727,3 +727,443 @@ export const LAYER_54_SYSTEMS_MANIFEST: EngineSystemManifestEntry[] = [
   { code: '11.1', layer: 11, layerName: 'Bytecode VM', system: '16-bit Assembly VM (JMP/JZ/CMP/MUL)', mobileStrategy: 'Disassembler + Hex Runtime', active: true },
   { code: '12.1', layer: 12, layerName: 'Agent Ecosystem', system: 'Instaplay Prompt-to-Game Multi-Agent', mobileStrategy: 'Claude/Gemini/Grok/Qwen Packs', active: true }
 ];
+
+// ============================================================================
+// MERGED SUBSYSTEMS: SPRITE ATLAS PACKER, ANIMATOR, WEBGL2 BATCHER & APM WATCHDOG
+// ============================================================================
+
+export interface SpriteAtlasSource {
+  id: string;
+  width: number;
+  height: number;
+}
+
+export interface SpriteAtlasFrame {
+  id: string;
+  page: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface SpriteAtlasPage {
+  index: number;
+  width: number;
+  height: number;
+  usedWidth: number;
+  usedHeight: number;
+  occupancyPct: number;
+  frameIds: string[];
+}
+
+export interface SpriteAtlasManifest {
+  schemaVersion: 1;
+  pageSize: number;
+  totalTextureBytes: number;
+  pages: SpriteAtlasPage[];
+  frames: SpriteAtlasFrame[];
+}
+
+export function buildSpriteAtlas(
+  sources: ReadonlyArray<SpriteAtlasSource>,
+  options: { maxSize?: number; maxPages?: number; padding?: number; maxTextureBytes?: number } = {}
+): { ok: true; atlas: SpriteAtlasManifest } | { ok: false; error: string } {
+  const maxSize = Math.min(2048, Math.max(64, Math.floor(options.maxSize ?? 512)));
+  const maxPages = Math.min(8, Math.max(1, Math.floor(options.maxPages ?? 4)));
+  const padding = Math.min(16, Math.max(0, Math.floor(options.padding ?? 2)));
+  const maxTextureBytes = Math.max(65536, Math.floor(options.maxTextureBytes ?? 4 * 1024 * 1024));
+  if (!Array.isArray(sources) || sources.length === 0) {
+    return { ok: false, error: 'ATLAS_SOURCES_EMPTY' };
+  }
+  const seen = new Set<string>();
+  const items: Array<SpriteAtlasSource & { paddedW: number; paddedH: number }> = [];
+  for (const src of sources) {
+    if (!src || typeof src.id !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(src.id) || seen.has(src.id)) {
+      return { ok: false, error: 'INVALID_ATLAS_SOURCE_ID' };
+    }
+    if (!Number.isSafeInteger(src.width) || !Number.isSafeInteger(src.height) || src.width < 1 || src.height < 1) {
+      return { ok: false, error: 'INVALID_ATLAS_DIMENSIONS' };
+    }
+    const paddedW = src.width + padding * 2;
+    const paddedH = src.height + padding * 2;
+    if (paddedW > maxSize || paddedH > maxSize) {
+      return { ok: false, error: 'ATLAS_FRAME_TOO_LARGE' };
+    }
+    seen.add(src.id);
+    items.push({ ...src, paddedW, paddedH });
+  }
+
+  items.sort(
+    (a, b) =>
+      Math.max(b.paddedW, b.paddedH) - Math.max(a.paddedW, a.paddedH) ||
+      b.paddedW * b.paddedH - a.paddedW * a.paddedH ||
+      a.id.localeCompare(b.id)
+  );
+
+  interface Shelf {
+    y: number;
+    height: number;
+    x: number;
+  }
+  const rawPages: Array<{ shelves: Shelf[]; usedWidth: number; usedHeight: number; ids: string[] }> = [];
+  const frames: SpriteAtlasFrame[] = [];
+
+  for (const item of items) {
+    let placed = false;
+    for (let pageIdx = 0; pageIdx < rawPages.length && !placed; pageIdx++) {
+      const page = rawPages[pageIdx];
+      for (const shelf of page.shelves) {
+        if (item.paddedH <= shelf.height && shelf.x + item.paddedW <= maxSize) {
+          frames.push({
+            id: item.id,
+            page: pageIdx,
+            x: shelf.x + padding,
+            y: shelf.y + padding,
+            width: item.width,
+            height: item.height
+          });
+          shelf.x += item.paddedW;
+          page.usedWidth = Math.max(page.usedWidth, shelf.x);
+          page.usedHeight = Math.max(page.usedHeight, shelf.y + shelf.height);
+          page.ids.push(item.id);
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) {
+        const lastY =
+          page.shelves.length === 0
+            ? 0
+            : page.shelves[page.shelves.length - 1].y + page.shelves[page.shelves.length - 1].height;
+        if (lastY + item.paddedH <= maxSize) {
+          page.shelves.push({ y: lastY, height: item.paddedH, x: item.paddedW });
+          frames.push({
+            id: item.id,
+            page: pageIdx,
+            x: padding,
+            y: lastY + padding,
+            width: item.width,
+            height: item.height
+          });
+          page.usedWidth = Math.max(page.usedWidth, item.paddedW);
+          page.usedHeight = lastY + item.paddedH;
+          page.ids.push(item.id);
+          placed = true;
+        }
+      }
+    }
+    if (!placed) {
+      if (rawPages.length >= maxPages) {
+        return { ok: false, error: 'ATLAS_PAGE_LIMIT_EXCEEDED' };
+      }
+      const pageIdx = rawPages.length;
+      rawPages.push({
+        shelves: [{ y: 0, height: item.paddedH, x: item.paddedW }],
+        usedWidth: item.paddedW,
+        usedHeight: item.paddedH,
+        ids: [item.id]
+      });
+      frames.push({
+        id: item.id,
+        page: pageIdx,
+        x: padding,
+        y: padding,
+        width: item.width,
+        height: item.height
+      });
+    }
+  }
+
+  const totalTextureBytes = rawPages.length * maxSize * maxSize * 4;
+  if (totalTextureBytes > maxTextureBytes) {
+    return { ok: false, error: 'ATLAS_MEMORY_BUDGET_EXCEEDED' };
+  }
+
+  const pages: SpriteAtlasPage[] = rawPages.map((p, index) => ({
+    index,
+    width: maxSize,
+    height: maxSize,
+    usedWidth: p.usedWidth,
+    usedHeight: p.usedHeight,
+    occupancyPct: Number((((p.usedWidth * p.usedHeight) / (maxSize * maxSize)) * 100).toFixed(1)),
+    frameIds: p.ids
+  }));
+
+  return {
+    ok: true,
+    atlas: { schemaVersion: 1, pageSize: maxSize, totalTextureBytes, pages, frames }
+  };
+}
+
+export interface SpriteAnimationFrame {
+  frameId: string;
+  durationMs: number;
+}
+
+export interface SpriteAnimationClip {
+  id: string;
+  frames: ReadonlyArray<SpriteAnimationFrame>;
+  loop: boolean;
+  pingPong: boolean;
+}
+
+export function createSpriteAnimationClip(
+  id: string,
+  frames: ReadonlyArray<SpriteAnimationFrame>,
+  options: { loop?: boolean; pingPong?: boolean } = {}
+): { ok: true; clip: SpriteAnimationClip } | { ok: false; error: string } {
+  if (!/^[A-Za-z0-9_-]{1,80}$/.test(id) || !Array.isArray(frames) || frames.length < 1 || frames.length > 512) {
+    return { ok: false, error: 'INVALID_CLIP_SPEC' };
+  }
+  const clean: SpriteAnimationFrame[] = [];
+  for (const f of frames) {
+    if (!f || !/^[A-Za-z0-9_-]{1,80}$/.test(f.frameId) || !Number.isFinite(f.durationMs) || f.durationMs < 10 || f.durationMs > 60_000) {
+      return { ok: false, error: 'INVALID_ANIMATION_FRAME' };
+    }
+    clean.push({ frameId: f.frameId, durationMs: f.durationMs });
+  }
+  const pingPong = Boolean(options.pingPong);
+  if (pingPong && clean.length < 2) {
+    return { ok: false, error: 'PING_PONG_NEEDS_MULTIPLE_FRAMES' };
+  }
+  return {
+    ok: true,
+    clip: { id, frames: clean, loop: options.loop ?? true, pingPong }
+  };
+}
+
+export class SpriteAnimator {
+  private clipValue: SpriteAnimationClip | null = null;
+  private frameIndexValue = 0;
+  private elapsedMs = 0;
+  private direction: 1 | -1 = 1;
+  private playingValue = false;
+  private completedValue = false;
+
+  get frameIndex(): number {
+    return this.frameIndexValue;
+  }
+
+  get currentFrameId(): string | null {
+    return this.clipValue?.frames[this.frameIndexValue]?.frameId ?? null;
+  }
+
+  get isPlaying(): boolean {
+    return this.playingValue;
+  }
+
+  get isComplete(): boolean {
+    return this.completedValue;
+  }
+
+  play(clip: SpriteAnimationClip, restart = true): boolean {
+    if (!clip || clip.frames.length === 0) return false;
+    if (restart || this.clipValue?.id !== clip.id) {
+      this.frameIndexValue = 0;
+      this.elapsedMs = 0;
+      this.direction = 1;
+      this.completedValue = false;
+    }
+    this.clipValue = clip;
+    this.playingValue = true;
+    return true;
+  }
+
+  stop(): void {
+    this.playingValue = false;
+    this.completedValue = false;
+    this.elapsedMs = 0;
+    this.frameIndexValue = 0;
+    this.direction = 1;
+  }
+
+  update(deltaSeconds: number): boolean {
+    const clip = this.clipValue;
+    if (!this.playingValue || !clip || this.completedValue || !Number.isFinite(deltaSeconds) || deltaSeconds <= 0) {
+      return false;
+    }
+    // Bound catch-up after backgrounding
+    this.elapsedMs += Math.min(deltaSeconds, 0.25) * 1000;
+    let changed = false;
+    let transitions = 0;
+    while (this.elapsedMs >= clip.frames[this.frameIndexValue].durationMs && transitions < 64) {
+      this.elapsedMs -= clip.frames[this.frameIndexValue].durationMs;
+      if (clip.pingPong) {
+        let next = this.frameIndexValue + this.direction;
+        if (next >= clip.frames.length || next < 0) {
+          if (!clip.loop) {
+            this.completedValue = true;
+            this.playingValue = false;
+            this.elapsedMs = 0;
+            break;
+          }
+          this.direction = this.direction === 1 ? -1 : 1;
+          next = this.frameIndexValue + this.direction;
+        }
+        this.frameIndexValue = Math.max(0, Math.min(clip.frames.length - 1, next));
+      } else if (this.frameIndexValue + 1 < clip.frames.length) {
+        this.frameIndexValue++;
+      } else if (clip.loop) {
+        this.frameIndexValue = 0;
+      } else {
+        this.completedValue = true;
+        this.playingValue = false;
+        this.elapsedMs = 0;
+        break;
+      }
+      changed = true;
+      transitions++;
+    }
+    return changed;
+  }
+}
+
+export const WEBGL2_2D_SHADERS = {
+  vertexEs3:
+    '#version 300 es\nin vec2 a_position;in vec4 a_color;in vec2 a_uv;uniform vec2 u_resolution;uniform vec2 u_camera;uniform float u_zoom;out vec4 v_color;out vec2 v_uv;void main(){vec2 p=(a_position-u_camera)*u_zoom+u_resolution*0.5;vec2 clip=(p/u_resolution)*2.0-1.0;gl_Position=vec4(clip.x,-clip.y,0.0,1.0);v_color=a_color;v_uv=a_uv;}',
+  fragmentEs3:
+    '#version 300 es\nprecision mediump float;in vec4 v_color;in vec2 v_uv;uniform sampler2D u_texture;uniform float u_textured;out vec4 outColor;void main(){vec4 texel=mix(vec4(1.0),texture(u_texture,v_uv),u_textured);outColor=v_color*texel;}'
+} as const;
+
+export interface WebGL2BatchCommand {
+  layer: number;
+  textureId: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface WebGL2BatchSummary {
+  commandCount: number;
+  drawCalls: number;
+  vertexCount: number;
+  passesMobileBudget: boolean;
+  batches: Array<{ textureId: string; quadCount: number }>;
+}
+
+export function buildWebGL2Batches(commands: ReadonlyArray<WebGL2BatchCommand>): WebGL2BatchSummary {
+  const sorted = [...commands].sort((a, b) => a.layer - b.layer);
+  const batches: Array<{ textureId: string; quadCount: number }> = [];
+  for (const cmd of sorted) {
+    const tex = cmd.textureId || 'flat';
+    const tail = batches[batches.length - 1];
+    if (tail && tail.textureId === tex) {
+      tail.quadCount++;
+    } else {
+      batches.push({ textureId: tex, quadCount: 1 });
+    }
+  }
+  return {
+    commandCount: sorted.length,
+    drawCalls: batches.length,
+    vertexCount: sorted.length * 6,
+    passesMobileBudget: batches.length <= 35,
+    batches
+  };
+}
+
+export class FixedObjectPool<T> {
+  readonly maxSize: number;
+  private readonly items: T[] = [];
+  private readonly factory: () => T;
+  private readonly resetFn?: (item: T) => void;
+  hits = 0;
+  misses = 0;
+
+  constructor(maxSize: number, factory: () => T, resetFn?: (item: T) => void) {
+    this.maxSize = Math.max(4, Math.floor(maxSize));
+    this.factory = factory;
+    this.resetFn = resetFn;
+  }
+
+  obtain(): T {
+    const item = this.items.pop();
+    if (item !== undefined) {
+      this.hits++;
+      return item;
+    }
+    this.misses++;
+    return this.factory();
+  }
+
+  free(item: T): void {
+    if (this.items.length >= this.maxSize) return;
+    if (this.resetFn) this.resetFn(item);
+    this.items.push(item);
+  }
+
+  size(): number {
+    return this.items.length;
+  }
+}
+
+export interface ApmWatchdogReport {
+  status: 'healthy' | 'warn' | 'critical';
+  heapMb: number;
+  peakHeapMb: number;
+  gcSpikeCount: number;
+  jankFrames: number;
+  alerts: string[];
+}
+
+/**
+ * Monitors memory spikes, GC pauses, and frame jank alerts on low-RAM Android devices (Itel A70).
+ */
+export class ApmWatchdogProbe {
+  private lastHeapMb = 0;
+  private peakHeapMb = 0;
+  private gcSpikeCount = 0;
+  private jankFrames = 0;
+  private readonly alerts: string[] = [];
+  readonly heapWarnMb: number;
+  readonly heapCriticalMb: number;
+
+  constructor(heapWarnMb = 36, heapCriticalMb = 48) {
+    this.heapWarnMb = heapWarnMb;
+    this.heapCriticalMb = heapCriticalMb;
+  }
+
+  recordSample(heapMb: number, frameMs: number): void {
+    const safeHeap = Number.isFinite(heapMb) ? Math.max(0, heapMb) : 0;
+    const safeFrame = Number.isFinite(frameMs) ? Math.max(0, frameMs) : 0;
+    if (this.lastHeapMb > 0 && Math.abs(safeHeap - this.lastHeapMb) >= 6) {
+      this.gcSpikeCount++;
+      this.pushAlert(`Heap delta ${(safeHeap - this.lastHeapMb).toFixed(1)}MB`);
+    }
+    this.lastHeapMb = safeHeap;
+    this.peakHeapMb = Math.max(this.peakHeapMb, safeHeap);
+    if (safeFrame >= 50) {
+      this.jankFrames++;
+      if (this.jankFrames % 5 === 1) {
+        this.pushAlert(`Frame jank ${safeFrame.toFixed(1)}ms`);
+      }
+    }
+    if (safeHeap >= this.heapCriticalMb) {
+      this.pushAlert(`Heap critical ${safeHeap.toFixed(1)}MB >= ${this.heapCriticalMb}MB`);
+    }
+  }
+
+  private pushAlert(msg: string): void {
+    if (this.alerts.length >= 12) this.alerts.shift();
+    this.alerts.push(msg);
+  }
+
+  getReport(): ApmWatchdogReport {
+    const status: ApmWatchdogReport['status'] =
+      this.peakHeapMb >= this.heapCriticalMb
+        ? 'critical'
+        : this.peakHeapMb >= this.heapWarnMb || this.jankFrames >= 4 || this.gcSpikeCount >= 3
+          ? 'warn'
+          : 'healthy';
+    return {
+      status,
+      heapMb: Number(this.lastHeapMb.toFixed(2)),
+      peakHeapMb: Number(this.peakHeapMb.toFixed(2)),
+      gcSpikeCount: this.gcSpikeCount,
+      jankFrames: this.jankFrames,
+      alerts: [...this.alerts]
+    };
+  }
+}

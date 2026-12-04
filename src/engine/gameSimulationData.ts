@@ -344,6 +344,117 @@ export function simKindForGenre(genreId: string): GenreSimulationKind {
   }
 }
 
+export type FloaterKind = 0 | 1 | 2 | 3;
+
+/**
+ * Zero-GC pre-allocated floating combat/score text pool (24 slots).
+ */
+export class FloaterPool {
+  readonly capacity: number;
+  readonly active: Uint8Array;
+  readonly x: Float32Array;
+  readonly y: Float32Array;
+  readonly vy: Float32Array;
+  readonly life: Float32Array;
+  readonly maxLife: Float32Array;
+  readonly kind: Uint8Array;
+  readonly text: string[];
+
+  constructor(capacity = 24) {
+    this.capacity = Math.max(4, Math.floor(capacity));
+    this.active = new Uint8Array(this.capacity);
+    this.x = new Float32Array(this.capacity);
+    this.y = new Float32Array(this.capacity);
+    this.vy = new Float32Array(this.capacity);
+    this.life = new Float32Array(this.capacity);
+    this.maxLife = new Float32Array(this.capacity);
+    this.kind = new Uint8Array(this.capacity);
+    this.text = new Array<string>(this.capacity).fill('');
+  }
+
+  spawn(x: number, y: number, label: string, kind: FloaterKind = 0, maxLife = 0.72, vy = -40): void {
+    let slot = -1;
+    let lowestLife = Number.POSITIVE_INFINITY;
+    let fallbackSlot = 0;
+    for (let i = 0; i < this.capacity; i++) {
+      if (!this.active[i]) {
+        slot = i;
+        break;
+      }
+      if (this.life[i] < lowestLife) {
+        lowestLife = this.life[i];
+        fallbackSlot = i;
+      }
+    }
+    if (slot === -1) slot = fallbackSlot;
+    this.active[slot] = 1;
+    this.x[slot] = x;
+    this.y[slot] = y;
+    this.vy[slot] = vy;
+    this.life[slot] = maxLife;
+    this.maxLife[slot] = Math.max(0.05, maxLife);
+    this.kind[slot] = kind;
+    this.text[slot] = label;
+  }
+
+  step(dt: number): void {
+    const drag = Math.pow(0.92, dt * 60);
+    for (let i = 0; i < this.capacity; i++) {
+      if (!this.active[i]) continue;
+      this.y[i] += this.vy[i] * dt;
+      this.vy[i] *= drag;
+      this.life[i] -= dt;
+      if (this.life[i] <= 0) {
+        this.active[i] = 0;
+      }
+    }
+  }
+
+  activeCount(): number {
+    let n = 0;
+    for (let i = 0; i < this.capacity; i++) {
+      if (this.active[i]) n++;
+    }
+    return n;
+  }
+}
+
+/**
+ * Zero-GC pre-allocated dynamic point light registry (16 slots max for Eco GPU budget).
+ */
+export class LightPool {
+  readonly capacity: number;
+  count = 0;
+  readonly x: Float32Array;
+  readonly y: Float32Array;
+  readonly radius: Float32Array;
+  readonly intensity: Float32Array;
+  readonly colorHex: string[];
+
+  constructor(capacity = 16) {
+    this.capacity = Math.max(2, Math.floor(capacity));
+    this.x = new Float32Array(this.capacity);
+    this.y = new Float32Array(this.capacity);
+    this.radius = new Float32Array(this.capacity);
+    this.intensity = new Float32Array(this.capacity);
+    this.colorHex = new Array<string>(this.capacity).fill('#fbbf24');
+  }
+
+  clear(): void {
+    this.count = 0;
+  }
+
+  push(x: number, y: number, radius: number, colorHex: string, intensity = 0.22): void {
+    if (this.count >= this.capacity) return;
+    const idx = this.count++;
+    this.x[idx] = x;
+    this.y[idx] = y;
+    this.radius[idx] = Math.max(8, Math.min(240, radius));
+    this.intensity[idx] = Math.max(0.02, Math.min(0.65, intensity));
+    this.colorHex[idx] = colorHex;
+  }
+}
+
 export const GameSimulationData = {
   LEVEL_DEFINITIONS,
   VN_STORY_NODES,

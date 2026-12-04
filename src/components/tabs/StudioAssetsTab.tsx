@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { GameCanvasRenderers } from '../../canvas/gameCanvasRenderers';
 import { ArtStyles } from '../../engine/artStyles';
+import { BytecodeVm } from '../../engine/bytecodeVm';
 import { Catalogs } from '../../engine/catalogs';
 import { StorageRepository } from '../../engine/storageRepository';
 import { CHARACTER_ANIM_STATES, CharacterAnimState } from '../../engine/types';
@@ -311,6 +312,11 @@ export const StudioAssetsTab: React.FC = () => {
           }}
         />
 
+        <p className="font-mono-code truncate text-[11px]" style={{ color: 'var(--me-text-muted)' }}>
+          Base-36 RLE: {BytecodeVm.packTilesBase36(tileGrid)} ({BytecodeVm.packTilesBase36(tileGrid).length} chars /{' '}
+          {tileGrid.length} tiles)
+        </p>
+
         <ActionButton
           fullWidth
           onClick={() => {
@@ -324,7 +330,9 @@ export const StudioAssetsTab: React.FC = () => {
 
       {/* Asset Catalog */}
       <div className="space-y-2">
-        <h3 className="font-display text-base font-bold">Built-In Procedural Asset Catalog (10 Packs)</h3>
+        <h3 className="font-display text-base font-bold">
+          Built-In Procedural Asset Catalog ({Catalogs.ASSET_CATALOG.length} Packs)
+        </h3>
         {Catalogs.ASSET_CATALOG.map((item) => (
           <Card key={item.id} className="space-y-1">
             <div className="flex items-center justify-between gap-2">

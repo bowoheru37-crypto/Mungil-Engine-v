@@ -1,9 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ApmWatchdogProbe,
+  buildWebGL2Batches,
   FixedPointQ16,
   LAYER_54_SYSTEMS_MANIFEST,
-  TaskGraphScheduler
+  TaskGraphScheduler,
+  WEBGL2_2D_SHADERS
 } from '../../engine/architecture12Layers';
+import { SharedKnowledgeBase } from '../../engine/aiMcpAgent';
 import { ArtStyles } from '../../engine/artStyles';
 import { BytecodeVm, BytecodeVmResult } from '../../engine/bytecodeVm';
 import { Catalogs } from '../../engine/catalogs';
@@ -24,6 +28,7 @@ export const StudioLabTab: React.FC = () => {
   const [seedWorld, setSeedWorld] = useState(() => BytecodeVm.generateSeedWorld(777));
   const [layerFilter, setLayerFilter] = useState<number | 'all'>('all');
   const [determinismReport, setDeterminismReport] = useState<string | null>(null);
+  const [kbQuery, setKbQuery] = useState('itel');
 
   const [newCond, setNewCond] = useState('shard_collect');
   const [newAct, setNewAct] = useState('score_100');
@@ -60,6 +65,27 @@ export const StudioLabTab: React.FC = () => {
         : LAYER_54_SYSTEMS_MANIFEST.filter((s) => s.layer === layerFilter),
     [layerFilter]
   );
+
+  const apmReport = useMemo(() => {
+    const probe = new ApmWatchdogProbe(36, 48);
+    probe.recordSample(state.hud.heapMb, 1000 / Math.max(1, state.hud.fps));
+    return probe.getReport();
+  }, [state.hud.heapMb, state.hud.fps]);
+
+  const batchSummary = useMemo(
+    () =>
+      buildWebGL2Batches([
+        { layer: 0, textureId: 'sky_bg', x: 0, y: 0, w: 540, h: 360 },
+        { layer: 1, textureId: 'atlas_world', x: 0, y: 280, w: 540, h: 80 },
+        { layer: 1, textureId: 'atlas_world', x: 180, y: 210, w: 120, h: 16 },
+        { layer: 2, textureId: 'atlas_actors', x: 72, y: 244, w: 32, h: 40 },
+        { layer: 2, textureId: 'atlas_actors', x: 310, y: 268, w: 32, h: 32 },
+        { layer: 3, textureId: 'fx_glow', x: 72, y: 244, w: 64, h: 64 }
+      ]),
+    []
+  );
+
+  const kbHits = useMemo(() => SharedKnowledgeBase.search(kbQuery, [], 4), [kbQuery]);
 
   return (
     <div className="space-y-4 pb-8">
@@ -253,6 +279,53 @@ export const StudioLabTab: React.FC = () => {
             .map((t) => t.kind)
             .join(', ')}
         </p>
+      </Card>
+
+      <Card className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-display text-base font-bold">APM Watchdog, WebGL2 Batcher &amp; Knowledge Base</h2>
+          <span
+            className="font-mono-code rounded-md px-2 py-0.5 text-[11px] font-bold"
+            style={{
+              backgroundColor: 'rgba(16, 185, 129, 0.14)',
+              color: apmReport.status === 'healthy' ? '#34d399' : '#fbbf24'
+            }}
+          >
+            APM {apmReport.status.toUpperCase()} · {apmReport.heapMb} MB
+          </span>
+        </div>
+        <p className="font-mono-code text-[11px]" style={{ color: 'var(--me-text-muted)' }}>
+          WebGL2 ES3 ({WEBGL2_2D_SHADERS.vertexEs3.slice(0, 11)}) · {batchSummary.drawCalls} draw calls /{' '}
+          {batchSummary.vertexCount} verts · Budget &lt;= 35:{' '}
+          {batchSummary.passesMobileBudget ? 'PASS' : 'OVER'}
+        </p>
+        <TextField
+          label={`Engine Knowledge Base (${SharedKnowledgeBase.size} indexed entries)`}
+          value={kbQuery}
+          onChange={setKbQuery}
+        />
+        <div className="space-y-1.5">
+          {kbHits.length === 0 ? (
+            <p className="text-xs" style={{ color: 'var(--me-text-muted)' }}>
+              Tidak ada entri cocok untuk &quot;{kbQuery}&quot;.
+            </p>
+          ) : (
+            kbHits.map((entry) => (
+              <div
+                key={entry.id}
+                className="rounded-xl border p-2 text-xs"
+                style={{ backgroundColor: 'var(--me-surface-variant)', borderColor: 'var(--me-border)' }}
+              >
+                <div className="font-bold" style={{ color: 'var(--me-primary)' }}>
+                  [{entry.kind}] {entry.title}
+                </div>
+                <div className="text-[11px]" style={{ color: 'var(--me-text-muted)' }}>
+                  {entry.content}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
       </Card>
 
       <Card className="space-y-2">

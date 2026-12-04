@@ -1,3 +1,4 @@
+import { preflightGltfOrGlb } from './assetVault';
 import { BytecodeVm } from './bytecodeVm';
 import { ENGINE_REFERENCE_PATTERNS } from './catalogs';
 import { simKindForGenre } from './gameSimulationData';
@@ -138,6 +139,47 @@ export const MeshAndBlueprintGenerators = {
       faces.forEach((f, idx) => {
         triangles.push({ a: f[0], b: f[1], c: f[2], color: idx % 2 === 0 ? '#38bdf8' : '#0284c7' });
       });
+    } else if (category === 'sunda_house' || /\b(sunda|rumah adat|pendopo|julang)\b/i.test(prompt)) {
+      // Procedural Julang Ngapak Sundanese stilt house: stone base, timber stilts, gabled roof
+      vertices.push(
+        // Stone plinth (0..7)
+        { x: -0.95, y: -0.9, z: -0.75 }, { x: 0.95, y: -0.9, z: -0.75 },
+        { x: 0.95, y: -0.55, z: -0.75 }, { x: -0.95, y: -0.55, z: -0.75 },
+        { x: -0.95, y: -0.9, z: 0.75 }, { x: 0.95, y: -0.9, z: 0.75 },
+        { x: 0.95, y: -0.55, z: 0.75 }, { x: -0.95, y: -0.55, z: 0.75 },
+        // Bamboo-bilik cabin walls (8..15)
+        { x: -0.8, y: -0.55, z: -0.6 }, { x: 0.8, y: -0.55, z: -0.6 },
+        { x: 0.8, y: 0.25, z: -0.6 }, { x: -0.8, y: 0.25, z: -0.6 },
+        { x: -0.8, y: -0.55, z: 0.6 }, { x: 0.8, y: -0.55, z: 0.6 },
+        { x: 0.8, y: 0.25, z: 0.6 }, { x: -0.8, y: 0.25, z: 0.6 },
+        // Julang Ngapak flared roof eaves & ridge (16..21)
+        { x: -1.15, y: 0.2, z: -0.85 }, { x: 1.15, y: 0.2, z: -0.85 },
+        { x: 0.0, y: 0.92, z: -0.55 },
+        { x: -1.15, y: 0.2, z: 0.85 }, { x: 1.15, y: 0.2, z: 0.85 },
+        { x: 0.0, y: 0.92, z: 0.55 }
+      );
+      const boxFaces = (base: number, c1: string, c2: string) => {
+        const f = [
+          [0, 1, 2], [0, 2, 3], [4, 6, 5], [4, 7, 6],
+          [0, 4, 5], [0, 5, 1], [3, 2, 6], [3, 6, 7],
+          [0, 3, 7], [0, 7, 4], [1, 5, 6], [1, 6, 2]
+        ];
+        f.forEach((tri, idx) =>
+          triangles.push({ a: base + tri[0], b: base + tri[1], c: base + tri[2], color: idx % 2 === 0 ? c1 : c2 })
+        );
+      };
+      boxFaces(0, '#57534e', '#44403c'); // batu candi plinth
+      boxFaces(8, '#b45309', '#92400e'); // bamboo bilik & timber walls
+      // Gabled Julang Ngapak roof slopes
+      const roof = [
+        [16, 17, 18], [19, 21, 20],
+        [16, 18, 21], [16, 21, 19],
+        [17, 20, 21], [17, 21, 18],
+        [16, 19, 20], [16, 20, 17]
+      ];
+      roof.forEach((tri, idx) =>
+        triangles.push({ a: tri[0], b: tri[1], c: tri[2], color: idx % 2 === 0 ? '#78350f' : '#451a03' })
+      );
     } else {
       const rings = category === 'character' ? 7 : 5;
       const segs = category === 'character' ? 10 : 8;
@@ -284,6 +326,7 @@ export const MeshAndBlueprintGenerators = {
     );
 
     const t0 = triangles.length;
+    const preflight = preflightGltfOrGlb(gltfJson);
     return {
       seed,
       prompt,
@@ -294,7 +337,7 @@ export const MeshAndBlueprintGenerators = {
       lodCounts: [t0, Math.max(8, Math.floor(t0 * 0.6)), Math.max(4, Math.floor(t0 * 0.3))],
       objText: `${lines.join('\n')}\n`,
       gltfJson,
-      budgetOk: t0 <= Space3DConstants.CHAR_TRIS_LIMIT
+      budgetOk: t0 <= Space3DConstants.CHAR_TRIS_LIMIT && preflight.valid
     };
   },
 

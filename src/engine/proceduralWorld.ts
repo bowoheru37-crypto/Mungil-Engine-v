@@ -18,7 +18,7 @@ export interface GeneratedWorldVariationSpec {
   solidTiles: string[];
 }
 
-const BIOMES = ['forest', 'desert', 'coastal', 'volcanic', 'swamp', 'snowfield', 'urban', 'cavern'] as const;
+const BIOMES = ['forest', 'desert', 'coastal', 'volcanic', 'swamp', 'snowfield', 'urban', 'cavern', 'haunted-sunda'] as const;
 const LAYOUTS = ['branching-path', 'room-chain', 'arena-rings', 'loop-and-shortcuts', 'open-chunks'] as const;
 const TILESETS: Record<string, readonly string[]> = {
   forest: ['moss-stone', 'ancient-wood', 'fern-brick', 'root-weave'],
@@ -28,14 +28,15 @@ const TILESETS: Record<string, readonly string[]> = {
   swamp: ['reed-mud', 'peat-board', 'bog-stone', 'mangrove-root'],
   snowfield: ['frost-crystal', 'blue-ice', 'snow-packed', 'glacier-rock'],
   urban: ['neon-concrete', 'rusted-steel', 'street-asphalt', 'glass-panel'],
-  cavern: ['cave-basalt', 'stalactite-rock', 'glow-moss', 'crystal-vein']
+  cavern: ['cave-basalt', 'stalactite-rock', 'glow-moss', 'crystal-vein'],
+  'haunted-sunda': ['bamboo-bilik', 'julang-ngapak-roof', 'stone-candi', 'sumur-batu']
 };
 const TERRAIN = ['stepped', 'rolling', 'terraced', 'broken', 'layered', 'flat-with-obstacles'] as const;
 const ROUTES = ['main-route-with-side-loot', 'two-route-choice', 'vertical-ascent', 'circular-loop', 'multi-room-gates'] as const;
 const LANDMARKS = [
   'abandoned-watchtower', 'ancient-gate', 'market-square', 'waterfall-shrine',
   'collapsed-bridge', 'windmill', 'crystal-grove', 'signal-beacon',
-  'sunken-temple', 'rail-yard', 'stone-arch', 'observatory'
+  'sunken-temple', 'rail-yard', 'stone-arch', 'observatory', 'rumah-adat-sunda'
 ] as const;
 
 function createRng(seed: number): () => number {
@@ -92,7 +93,8 @@ function explicitBiome(prompt: string): string | undefined {
     [/\b(swamp|rawa|marsh)\b/, 'swamp'],
     [/\b(snow|snowfield|salju|winter|ice world)\b/, 'snowfield'],
     [/\b(city|urban|kota|metropolis)\b/, 'urban'],
-    [/\b(cave|cavern|gua|underground)\b/, 'cavern']
+    [/\b(cave|cavern|gua|underground)\b/, 'cavern'],
+    [/\b(sunda|sundanese|rumah adat|angker|mistis|haunted house)\b/, 'haunted-sunda']
   ];
   return firstPositiveValue(q, matches);
 }

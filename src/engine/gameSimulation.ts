@@ -1,9 +1,11 @@
 import type { UnifiedEditorConfig } from './editorSuite';
 import {
   createSimPlayer,
+  FloaterPool,
   LEVEL_DEFINITIONS,
   LevelDefinition,
   LevelPlatform,
+  LightPool,
   SimBeatNote,
   SimConfig,
   SimEnemy,
@@ -61,6 +63,8 @@ export class GameWorld {
   readonly beatNotes: SimBeatNote[];
   readonly turrets: SimTurret[] = [];
   readonly particles = new ParticlePool(160);
+  readonly floaters = new FloaterPool(24);
+  readonly lights = new LightPool(16);
   readonly spatial = new SpatialHashGrid(32);
   readonly attackTokens = new AttackTokenPool(2);
   readonly companion: AiCompanionState;
@@ -87,6 +91,7 @@ export class GameWorld {
   time = 0;
   cameraX = 0;
   shakeTimer = 0;
+  trauma = 0;
   hitstopTimer = 0;
   coinsTotal = 0;
   shardsTotal = 0;
@@ -205,6 +210,33 @@ export class GameWorld {
       this.p2Player = createSimPlayer(360, def.playerSpawnY, 26, 36, 100);
       this.p2Player.facing = -1;
     }
+    syncWorldLights(this);
+  }
+}
+
+function syncWorldLights(world: GameWorld): void {
+  world.lights.clear();
+  const p = world.player;
+  world.lights.push(p.x + p.w * 0.5, p.y + p.h * 0.4, 76, '#fbbf24', 0.24);
+  if (world.companion.active) {
+    world.lights.push(world.companion.x, world.companion.y, 46, '#34d399', 0.22);
+  }
+  world.lights.push(
+    world.def.gate.x + world.def.gate.w * 0.5,
+    world.def.gate.y + world.def.gate.h * 0.5,
+    world.gateUnlocked ? 88 : 54,
+    world.gateUnlocked ? '#34d399' : '#38bdf8',
+    world.gateUnlocked ? 0.28 : 0.14
+  );
+  for (const e of world.enemies) {
+    if (!e.dead && e.archetype === 'boss_kala') {
+      world.lights.push(e.x, e.y, 84, '#f43f5e', 0.22);
+    }
+  }
+  for (const sh of world.shards) {
+    if (!sh.collected) {
+      world.lights.push(sh.x, sh.y, 34, '#38bdf8', 0.16);
+    }
   }
 }
 
@@ -241,7 +273,10 @@ function damageEnemy(
   e.hurtFlash = 0.16;
   const hitstopMs = cfg.editorConfig?.moves.states.attack.hitstopMs ?? 35;
   world.hitstopTimer = Math.min(0.18, Math.max(0.01, hitstopMs / 1000));
-  world.shakeTimer = Math.max(world.shakeTimer, 0.12 * (cfg.editorConfig?.camera.shakeScale ?? 1));
+  const shakeScale = cfg.editorConfig?.camera.shakeScale ?? 1;
+  world.shakeTimer = Math.max(world.shakeTimer, 0.12 * shakeScale);
+  world.trauma = Math.min(1, world.trauma + (e.archetype === 'boss_kala' ? 0.34 : 0.22) * Math.min(1.5, shakeScale));
+  world.floaters.spawn(e.x, e.y - e.h * 0.55, `-${dmg}`, dmg >= 30 ? 1 : 0, 0.72, -44);
   if (cfg.editorConfig?.features.comboMultiplier !== false) {
     world.comboCount++;
   }
@@ -250,7 +285,9 @@ function damageEnemy(
     e.dead = true;
     world.kills++;
     const comboBonus = cfg.editorConfig?.features.comboMultiplier ? Math.min(200, world.comboCount * 10) : 0;
-    world.score += (e.archetype === 'boss_kala' ? 400 : 100) + comboBonus;
+    const pts = (e.archetype === 'boss_kala' ? 400 : 100) + comboBonus;
+    world.score += pts;
+    world.floaters.spawn(e.x, e.y - e.h * 0.75, `+${pts}`, 2, 0.85, -36);
     applyEventRule(world, 'enemy_defeated', cfg);
   }
 }
@@ -260,6 +297,8 @@ function damagePlayer(world: GameWorld, dmg: number, events: SimEvent[]): void {
   world.player.invulnTimer = 1.1;
   world.player.hurtFlash = 0.22;
   world.shakeTimer = 0.2;
+  world.trauma = Math.min(1, world.trauma + 0.42);
+  world.floaters.spawn(world.player.x + world.player.w * 0.5, world.player.y - 8, `-${dmg}`, 0, 0.78, -40);
   events.push({ type: 'hurt', panX: 0 });
   if (world.player.hp <= 0) {
     world.status = 'gameover';
@@ -285,7 +324,10 @@ export const GameSimulation = {
       return false;
     }
     world.potions--;
+    const before = world.player.hp;
     world.player.hp = Math.min(world.player.maxHp, world.player.hp + 40);
+    const healed = world.player.hp - before;
+    world.floaters.spawn(world.player.x + world.player.w * 0.5, world.player.y - 10, `+${healed} HP`, 3, 0.85, -36);
     return true;
   },
 
@@ -402,6 +444,7 @@ export const GameSimulation = {
 
     world.time += dt;
     world.shakeTimer = Math.max(0, world.shakeTimer - dt);
+    world.trauma = Math.max(0, world.trauma - dt * 2.2);
     world.laneSwitchCd = Math.max(0, world.laneSwitchCd - dt);
 
     const p = world.player;
@@ -506,6 +549,8 @@ export const GameSimulation = {
       }
       world.cameraX = 0;
       world.particles.step(dt);
+      world.floaters.step(dt);
+      syncWorldLights(world);
       return events;
     }
 
@@ -586,7 +631,8 @@ export const GameSimulation = {
           : cfg.physicsMode === 'Realistic'
             ? 980 * effGravMul
             : 860 * effGravMul;
-      p.vy += grav * dt;
+      const fallMul = p.vy > 0 && cfg.physicsMode === 'Arcade' ? 1.45 : 1;
+      p.vy += grav * fallMul * dt;
 
       if (p.grounded) {
         p.coyoteTimer = ed ? ed.physics.coyoteMs / 1000 : 0.11;
@@ -612,8 +658,8 @@ export const GameSimulation = {
         }
         events.push({ type: 'jump', panX: p.x - world.cameraX });
       }
-      if (!input.jumpHeld && p.vy < -150) {
-        p.vy *= 0.85;
+      if (!input.jumpHeld && p.vy < -140) {
+        p.vy *= 0.82;
       }
 
       const wasGrounded = p.grounded;
@@ -696,7 +742,9 @@ export const GameSimulation = {
     const burstDmg = burstSpec?.damage ?? 36;
     if (input.burstPressed && p.energy >= burstCost) {
       p.energy -= burstCost;
-      world.shakeTimer = 0.28 * (ed?.camera.shakeScale ?? 1);
+      const burstScale = ed?.camera.shakeScale ?? 1;
+      world.shakeTimer = 0.28 * burstScale;
+      world.trauma = Math.min(1, world.trauma + 0.45 * Math.min(1.5, burstScale));
       events.push({ type: 'burst', panX: p.x - world.cameraX });
       for (let i = 0; i < 10; i++) {
         const a = (i / 10) * Math.PI * 2;
@@ -793,6 +841,7 @@ export const GameSimulation = {
         sh.collected = true;
         world.shardsTotal++;
         world.score += 100;
+        world.floaters.spawn(sh.x, sh.y - 10, '+100 SHARD', 3, 0.9, -40);
         events.push({ type: 'shard', panX: sh.x - world.cameraX });
         applyEventRule(world, 'shard_collect', cfg);
       }
@@ -812,6 +861,7 @@ export const GameSimulation = {
         coin.collected = true;
         world.coinsTotal++;
         world.score += 25;
+        world.floaters.spawn(coin.x, coin.y - 8, '+25', 2, 0.65, -34);
         events.push({ type: 'coin', panX: coin.x - world.cameraX });
       }
     }
@@ -927,6 +977,8 @@ export const GameSimulation = {
       ) {
         if (p.parryTimer > 0) {
           damageEnemy(world, e, 16, events, cfg);
+          world.trauma = Math.min(1, world.trauma + 0.25);
+          world.floaters.spawn(p.x + p.w * 0.5, p.y - 12, 'PARRY!', 1, 0.8, -46);
           events.push({ type: 'parry', panX: p.x - world.cameraX });
         } else {
           damagePlayer(world, e.archetype === 'boss_kala' ? 22 : 14, events);
@@ -958,6 +1010,8 @@ export const GameSimulation = {
           pr.vx = -pr.vx * 1.4;
           pr.vy = -pr.vy * 1.4;
           world.score += 60;
+          world.trauma = Math.min(1, world.trauma + 0.25);
+          world.floaters.spawn(p.x + p.w * 0.5, p.y - 12, 'PARRY!', 1, 0.8, -46);
           events.push({ type: 'parry', panX: p.x - world.cameraX });
         } else if (!cfg.practiceMode && p.invulnTimer <= 0) {
           damagePlayer(world, pr.damage, events);
@@ -1007,6 +1061,8 @@ export const GameSimulation = {
       QolbuCore.CHARACTER_FSM_TABLE.find((f) => f.state === p.animState)?.cloakTargetAngle ?? -0.1;
     QolbuCore.stepCloakSpring(p.cloakSpring, fsmTarget, p.vx, dt);
     world.particles.step(dt);
+    world.floaters.step(dt);
+    syncWorldLights(world);
     const lookAhead = ed ? ed.camera.lookAheadPx * p.facing : 0;
     const targetCamX = Math.min(Math.max(0, world.def.worldWidth - 520), Math.max(0, p.x - 220 + lookAhead));
     const camBlend = ed ? Math.min(1, Math.max(0.15, ed.camera.followLag * 3.5)) : 1;

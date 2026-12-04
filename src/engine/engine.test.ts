@@ -1,12 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ApmWatchdogProbe,
   AttackTokenPool,
+  buildSpriteAtlas,
+  buildWebGL2Batches,
   CategoryMemoryBudgeter,
+  createSpriteAnimationClip,
+  FixedObjectPool,
   FixedPointQ16,
   FramePacingProbe,
   LAYER_54_SYSTEMS_MANIFEST,
   SectorOriginRebaser,
+  SpriteAnimator,
   TaskGraphScheduler,
   VirtualTileCache,
   evaluateDiurnalClimate,
@@ -16,15 +22,18 @@ import {
   solveTwoBoneIK,
   validateMeshAndAsset
 } from './architecture12Layers';
-import { AiMcpAgent } from './aiMcpAgent';
+import { AgentKnowledgeBase, AiMcpAgent, SharedKnowledgeBase } from './aiMcpAgent';
 import { BytecodeVm } from './bytecodeVm';
 import { Generators } from './generators';
+import { MeshAndBlueprintGenerators } from './meshAndBlueprintGenerators';
+import { generateWorldVariation } from './proceduralWorld';
 import { isValidMove, validateMoveBounds } from './qolbuCore';
 import { QolbuSpace3DMath } from './qolbuSpace3D';
 import { SceneHierarchy } from './sceneHierarchy';
 import { StorageRepository } from './storageRepository';
 import {
   AssetVaultStore,
+  preflightGltfOrGlb,
   quarantineInspectV4JsonImport,
   quarantineValidateAssetImport
 } from './assetVault';
@@ -769,6 +778,218 @@ test('MUNGIL v4 Capability evaluation, strict multiplayer rate limiter (10/s), 1
     'off'
   );
   assert.ok(fightWorld.p2Player!.hp < 100);
+});
+
+test('Merged Atlas Packer, SpriteAnimator (pingPong/loop), WebGL2 Batcher, FixedObjectPool, and ApmWatchdogProbe work reliably', () => {
+  const packed = buildSpriteAtlas(
+    [
+      { id: 'hero_0', width: 16, height: 20 },
+      { id: 'hero_1', width: 16, height: 20 },
+      { id: 'moth_0', width: 16, height: 10 },
+      { id: 'tile_grass', width: 32, height: 32 }
+    ],
+    { maxSize: 512, padding: 2 }
+  );
+  assert.equal(packed.ok, true);
+  if (packed.ok) {
+    assert.equal(packed.atlas.frames.length, 4);
+    assert.equal(packed.atlas.pages.length, 1);
+    assert.ok(packed.atlas.totalTextureBytes <= 4 * 1024 * 1024);
+  }
+
+  const clipRes = createSpriteAnimationClip(
+    'walk_pingpong',
+    [
+      { frameId: 'f0', durationMs: 100 },
+      { frameId: 'f1', durationMs: 100 },
+      { frameId: 'f2', durationMs: 100 }
+    ],
+    { loop: true, pingPong: true }
+  );
+  assert.equal(clipRes.ok, true);
+  if (clipRes.ok) {
+    const anim = new SpriteAnimator();
+    anim.play(clipRes.clip);
+    assert.equal(anim.currentFrameId, 'f0');
+    anim.update(0.11);
+    assert.equal(anim.currentFrameId, 'f1');
+    anim.update(0.11);
+    assert.equal(anim.currentFrameId, 'f2');
+    anim.update(0.11);
+    assert.equal(anim.currentFrameId, 'f1');
+  }
+
+  const batch = buildWebGL2Batches([
+    { layer: 2, textureId: 'actors', x: 0, y: 0, w: 16, h: 16 },
+    { layer: 0, textureId: 'bg', x: 0, y: 0, w: 320, h: 240 },
+    { layer: 2, textureId: 'actors', x: 32, y: 0, w: 16, h: 16 }
+  ]);
+  assert.equal(batch.drawCalls, 2);
+  assert.equal(batch.passesMobileBudget, true);
+
+  const pool = new FixedObjectPool(4, () => ({ v: 0 }), (it) => { it.v = 0; });
+  const a = pool.obtain();
+  a.v = 9;
+  pool.free(a);
+  const b = pool.obtain();
+  assert.equal(b.v, 0);
+  assert.equal(pool.hits, 1);
+
+  const watchdog = new ApmWatchdogProbe(36, 48);
+  watchdog.recordSample(18, 33);
+  assert.equal(watchdog.getReport().status, 'healthy');
+  watchdog.recordSample(40, 62);
+  assert.equal(watchdog.getReport().status, 'warn');
+  watchdog.recordSample(52, 65);
+  assert.equal(watchdog.getReport().status, 'critical');
+});
+
+test('Merged glTF/GLB Preflight, homoglyph stripping, Base-36 Tile RLE, Sunda House Mesh/Biome, and KnowledgeBase pass safety checks', () => {
+  const sundaMesh = MeshAndBlueprintGenerators.generateMesh3DFromPrompt(1, 'Rumah Adat Sunda Mistis', 'sunda_house');
+  assert.equal(sundaMesh.budgetOk, true);
+  assert.ok(sundaMesh.triangles.length > 0 && sundaMesh.triangles.length <= 800);
+
+  const gltfValid = preflightGltfOrGlb(sundaMesh.gltfJson);
+  assert.equal(gltfValid.valid, true);
+  assert.equal(gltfValid.format, 'gltf');
+  assert.ok(gltfValid.meshCount >= 1);
+
+  const gltfBytes = new TextEncoder().encode(JSON.stringify({ asset: { version: '2.0' }, meshes: [{}] }));
+  const pad = (4 - (gltfBytes.length % 4)) % 4;
+  const totalLen = 12 + 8 + gltfBytes.length + pad;
+  const glb = new Uint8Array(totalLen);
+  const dv = new DataView(glb.buffer);
+  glb[0] = 0x67; glb[1] = 0x6c; glb[2] = 0x54; glb[3] = 0x46;
+  dv.setUint32(4, 2, true);
+  dv.setUint32(8, totalLen, true);
+  dv.setUint32(12, gltfBytes.length + pad, true);
+  dv.setUint32(16, 0x4e4f534a, true);
+  glb.set(gltfBytes, 20);
+  for (let i = 0; i < pad; i++) glb[20 + gltfBytes.length + i] = 0x20;
+  assert.equal(preflightGltfOrGlb(glb).valid, true);
+  assert.equal(preflightGltfOrGlb(glb).format, 'glb');
+
+  assert.equal(preflightGltfOrGlb(new Uint8Array([0x00, 0x01, 0x02, 0x03])).valid, false);
+  assert.equal(preflightGltfOrGlb('{"asset":{"version":"2.0"},"__proto__":{"polluted":true}}').valid, false);
+  assert.equal(preflightGltfOrGlb('{"asset":{"version":"2.0"},"accessors":[{"bufferView":99}],"bufferViews":[]}').valid, false);
+
+  const homoglyphClean = quarantineInspectV4JsonImport({
+    name: 'clean.json',
+    rawText: '{"gameName":"Bowo\u200BLentera\uFEFF"}'
+  });
+  assert.equal(homoglyphClean.accepted, true);
+  assert.equal(homoglyphClean.sanitizedData?.gameName, 'BowoLentera');
+
+  const map96 = Array.from({ length: 96 }, (_, i) => (i >= 84 ? 1 : i % 19 === 0 ? 2 : 0));
+  const packed = BytecodeVm.packTilesBase36(map96);
+  assert.ok(packed.length < map96.length);
+  assert.deepEqual(Array.from(BytecodeVm.unpackTilesBase36(packed, 96)), map96);
+
+  const sundaWorld = generateWorldVariation(99, 'haunted sundanese bamboo village with sumur batu');
+  assert.equal(sundaWorld.biome, 'haunted-sunda');
+  assert.ok(['bamboo-bilik', 'julang-ngapak-roof', 'stone-candi', 'sumur-batu'].includes(sundaWorld.tileSet));
+  assert.ok(sundaWorld.landmarks.length >= 1);
+
+  assert.ok(SharedKnowledgeBase.search('itel').length >= 1);
+  const customKb = new AgentKnowledgeBase({ maxEntries: 4, maxBytes: 4096 });
+  assert.equal(
+    customKb.add({
+      id: 'bad_url',
+      kind: 'fact',
+      title: 'Test',
+      content: 'Body',
+      tags: ['test'],
+      sourceUrl: 'javascript:alert(1)',
+      confidence: 0.9,
+      createdAt: 1,
+      updatedAt: 1
+    }).ok,
+    false
+  );
+  assert.equal(
+    customKb.add({
+      id: 'good_entry',
+      kind: 'pattern',
+      title: 'Zero-GC Pool',
+      content: 'Preallocate slots cleanly.',
+      tags: ['perf'],
+      sourceUrl: 'https://example.com/perf',
+      confidence: 0.9,
+      createdAt: 1,
+      updatedAt: 2
+    }).ok,
+    true
+  );
+});
+
+test('GameSimulation spawns FloaterPool & LightPool entries, decays trauma, and applies asymmetric downward gravity', () => {
+  const world = GameSimulation.createLevelWorld(1, null, 'platformer');
+  const cfg = {
+    physicsMode: 'Arcade' as const,
+    renderMode: '2.5D' as const,
+    weather: 'Cerah' as const,
+    practiceMode: false,
+    speedMul: 1,
+    gravityMul: 1,
+    eventRules: []
+  };
+
+  const coin = world.coins[0];
+  world.player.x = coin.x - world.player.w * 0.5;
+  world.player.y = coin.y - world.player.h * 0.5;
+  world.player.grounded = true;
+  GameSimulation.stepGameWorld(
+    world,
+    { moveX: 0, moveY: 0, jumpPressed: false, jumpHeld: false, attackPressed: false, dashPressed: false, burstPressed: false },
+    0.016,
+    cfg,
+    'off'
+  );
+  assert.ok(world.floaters.activeCount() >= 1);
+  assert.ok(world.lights.count >= 2);
+
+  world.player.energy = 100;
+  GameSimulation.stepGameWorld(
+    world,
+    { moveX: 0, moveY: 0, jumpPressed: false, jumpHeld: false, attackPressed: false, dashPressed: false, burstPressed: true },
+    0.016,
+    cfg,
+    'off'
+  );
+  const peakTrauma = world.trauma;
+  assert.ok(peakTrauma > 0.3);
+  GameSimulation.stepGameWorld(
+    world,
+    { moveX: 0, moveY: 0, jumpPressed: false, jumpHeld: false, attackPressed: false, dashPressed: false, burstPressed: false },
+    0.03,
+    cfg,
+    'off'
+  );
+  assert.ok(world.trauma < peakTrauma);
+
+  world.player.grounded = false;
+  world.player.y = 120;
+  world.player.vy = -100;
+  GameSimulation.stepGameWorld(
+    world,
+    { moveX: 0, moveY: 0, jumpPressed: false, jumpHeld: true, attackPressed: false, dashPressed: false, burstPressed: false },
+    0.02,
+    cfg,
+    'off'
+  );
+  const riseDv = world.player.vy - -100;
+
+  world.player.y = 120;
+  world.player.vy = 100;
+  GameSimulation.stepGameWorld(
+    world,
+    { moveX: 0, moveY: 0, jumpPressed: false, jumpHeld: true, attackPressed: false, dashPressed: false, burstPressed: false },
+    0.02,
+    cfg,
+    'off'
+  );
+  const fallDv = world.player.vy - 100;
+  assert.ok(fallDv > riseDv * 1.3);
 });
 
 

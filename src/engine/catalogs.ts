@@ -157,7 +157,8 @@ export const ASSET_CATALOG: AssetCatalogItem[] = [
   { id: 'dawn_tiles', name: 'Dawn Village Tileset', category: 'Environment', memoryKb: 14, desc: 'Layered grass, stone brick, wooden bridges, and lantern posts.' },
   { id: 'storm_bridge', name: 'Storm Bridge Props', category: 'Environment', memoryKb: 16, desc: 'Floor pressure switches, rain streaks, and lightning clouds.' },
   { id: 'sfx_pack', name: '4-Channel Synth Audio', category: 'Audio', memoryKb: 0, desc: 'Zero-KB procedural Web Audio tracker BGM + 18 sound effects.' },
-  { id: 'particle_pool', name: '160-Slot Particle Ring', category: 'VFX', memoryKb: 6, desc: 'Zero-GC particle pool for slashes, dust, sparks, and healing bursts.' }
+  { id: 'particle_pool', name: '160-Slot Particle Ring', category: 'VFX', memoryKb: 6, desc: 'Zero-GC particle pool for slashes, dust, sparks, and healing bursts.' },
+  { id: 'sunda_house', name: 'Rumah Adat Sunda Mistis', category: 'Architecture', memoryKb: 22, desc: 'Low-poly Julang Ngapak bamboo-candi traditional house preset (<= 96 tris LOD).' }
 ];
 
 export const REPO_CREDITS: RepoCredit[] = [

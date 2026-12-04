@@ -2,11 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { GameCanvasRenderers } from '../../canvas/gameCanvasRenderers';
 import { GeneratorRenderers } from '../../canvas/generatorRenderers';
 import {
+  buildSpriteAtlas,
   ScannedSpriteAsset,
   scanPixelBufferToSprite,
   validateMeshAndAsset
 } from '../../engine/architecture12Layers';
 import { ArtStyles } from '../../engine/artStyles';
+import { preflightGltfOrGlb } from '../../engine/assetVault';
 import { Generators } from '../../engine/generators';
 import { MeshAndBlueprintGenerators } from '../../engine/meshAndBlueprintGenerators';
 import { SoundEngine } from '../../engine/soundEngine';
@@ -42,12 +44,13 @@ export const StudioGeneratorsTab: React.FC = () => {
   // 1: 3D Mesh
   const [meshSeed, setMeshSeed] = useState(404);
   const [meshPrompt, setMeshPrompt] = useState('Bowo Crystal Guardian');
-  const [meshCategory, setMeshCategory] = useState<'character' | 'prop'>('character');
+  const [meshCategory, setMeshCategory] = useState<'character' | 'prop' | 'sunda_house'>('character');
   const [boxOnly, setBoxOnly] = useState(false);
   const [mesh, setMesh] = useState(() =>
     MeshAndBlueprintGenerators.generateMesh3DFromPrompt(404, 'Bowo Crystal Guardian')
   );
   const [meshYaw, setMeshYaw] = useState(0.4);
+  const gltfPreflight = preflightGltfOrGlb(mesh.gltfJson);
 
   useEffect(() => {
     if (subTab !== 1) return;
@@ -63,6 +66,17 @@ export const StudioGeneratorsTab: React.FC = () => {
   );
   const [propSpec, setPropSpec] = useState(() => Generators.generatePropAsset(202, 'crystal'));
   const [scannedAsset, setScannedAsset] = useState<ScannedSpriteAsset | null>(null);
+  const [atlasSummary, setAtlasSummary] = useState(() =>
+    buildSpriteAtlas(
+      [
+        { id: 'hero_idle_0', width: 16, height: 20 },
+        { id: 'hero_idle_1', width: 16, height: 20 },
+        { id: 'lantern_prop', width: 8, height: 10 },
+        { id: 'custom_sprite', width: 16, height: 16 }
+      ],
+      { maxSize: 512, padding: 2 }
+    )
+  );
   const photoInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleScanPhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -238,12 +252,30 @@ export const StudioGeneratorsTab: React.FC = () => {
         <Card className="space-y-3">
           <h2 className="font-display text-base font-bold">Mungil Low-Poly 3D Mesh Generator</h2>
           <TextField label="3D Mesh Prompt" value={meshPrompt} onChange={setMeshPrompt} />
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
             <FilterChip selected={meshCategory === 'character'} onClick={() => setMeshCategory('character')}>
               Character
             </FilterChip>
             <FilterChip selected={meshCategory === 'prop'} onClick={() => setMeshCategory('prop')}>
               Prop
+            </FilterChip>
+            <FilterChip
+              selected={meshCategory === 'sunda_house'}
+              onClick={() => {
+                setMeshCategory('sunda_house');
+                setMeshPrompt('Rumah Adat Sunda Mistis');
+                setMesh(
+                  MeshAndBlueprintGenerators.generateMesh3DFromPrompt(
+                    meshSeed,
+                    'Rumah Adat Sunda Mistis',
+                    'sunda_house',
+                    state.activeGitHubRepoId,
+                    false
+                  )
+                );
+              }}
+            >
+              Sunda House
             </FilterChip>
             <FilterChip selected={boxOnly} onClick={() => setBoxOnly((b) => !b)}>
               {boxOnly ? 'Box Prim' : 'Loft Mesh'}
@@ -254,10 +286,16 @@ export const StudioGeneratorsTab: React.FC = () => {
             className="h-44 w-full rounded-xl"
             onDraw={(ctx, w, h) => GeneratorRenderers.drawMesh3DPreviewCanvas(ctx, w, h, mesh, meshYaw)}
           />
-          <p className="tabular-nums text-xs font-medium" style={{ color: 'var(--me-primary)' }}>
-            LOD Tris: {mesh.lodCounts[0]} / {mesh.lodCounts[1]} / {mesh.lodCounts[2]} · A70 Gate:{' '}
-            {String(validateMeshAndAsset(mesh.vertices, mesh.triangles, 800).valid)}
-          </p>
+          <div className="space-y-0.5 text-xs">
+            <p className="tabular-nums font-medium" style={{ color: 'var(--me-primary)' }}>
+              LOD Tris: {mesh.lodCounts[0]} / {mesh.lodCounts[1]} / {mesh.lodCounts[2]} · A70 Gate:{' '}
+              {String(validateMeshAndAsset(mesh.vertices, mesh.triangles, 800).valid)}
+            </p>
+            <p className="tabular-nums" style={{ color: gltfPreflight.valid ? '#34d399' : '#fbbf24' }}>
+              glTF 2.0 Preflight: {gltfPreflight.valid ? 'OK' : 'WARN'} · {gltfPreflight.meshCount} mesh /{' '}
+              {gltfPreflight.accessorCount} accessor
+            </p>
+          </div>
           <div className="grid grid-cols-3 gap-2">
             <ActionButton
               onClick={() => {
@@ -369,6 +407,44 @@ export const StudioGeneratorsTab: React.FC = () => {
               Scanned {scannedAsset.palette.length} quantized colors + 16-col luminance heightmap ready.
             </p>
           )}
+          <div
+            className="space-y-1.5 rounded-xl border p-2.5"
+            style={{ backgroundColor: 'var(--me-surface-variant)', borderColor: 'var(--me-border)' }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold">512px Eco Sprite Atlas Packer</span>
+              <ActionButton
+                variant="outline"
+                onClick={() => {
+                  const packed = buildSpriteAtlas(
+                    [
+                      { id: 'hero_idle_0', width: 16, height: 20 },
+                      { id: 'hero_idle_1', width: 16, height: 20 },
+                      { id: 'hero_run_0', width: 16, height: 20 },
+                      { id: 'moth_0', width: 16, height: 10 },
+                      { id: 'hopper_0', width: 16, height: 16 },
+                      { id: 'lantern_prop', width: 8, height: 10 },
+                      { id: 'custom_sprite', width: scannedAsset ? 16 : imgSpec.size, height: scannedAsset ? 16 : imgSpec.size }
+                    ],
+                    { maxSize: 512, padding: 2 }
+                  );
+                  setAtlasSummary(packed);
+                  if (packed.ok) {
+                    showBanner(`Packed ${packed.atlas.frames.length} sprites onto ${packed.atlas.pages.length} atlas page`);
+                  }
+                }}
+              >
+                Pack Atlas
+              </ActionButton>
+            </div>
+            {atlasSummary.ok && (
+              <p className="font-mono-code tabular-nums text-[11px]" style={{ color: 'var(--me-text-muted)' }}>
+                Pages: {atlasSummary.atlas.pages.length} ({atlasSummary.atlas.pageSize}px) · Frames:{' '}
+                {atlasSummary.atlas.frames.length} · Used: {atlasSummary.atlas.pages[0]?.occupancyPct ?? 0}% ·{' '}
+                {Math.round(atlasSummary.atlas.totalTextureBytes / 1024)} KB RGBA
+              </p>
+            )}
+          </div>
         </Card>
       )}
 
