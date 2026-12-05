@@ -45,6 +45,23 @@ import {
   sanitizeUnifiedEditorConfig
 } from '../engine/editorSuite';
 import {
+  VEHICLE_CLASS_SPECS,
+  sanitizeGarageLoadout,
+  applyRaceCompletionToCareer,
+  computeGarageTuning,
+  createDefaultRacingCareer,
+  type RacingCareerRecord,
+  type RacingGarageLoadout,
+  validateUpgradePurchase
+} from '../engine/racingGarage';
+import {
+  type RacingCameraProfile,
+  type RacingContract,
+  type RacingEventKind,
+  type RacingHandlingProfile,
+  type RacingVehicleClass
+} from '../engine/racingContracts';
+import {
   AiPlayMode,
   AppUiState,
   ArtStyleId,
@@ -143,16 +160,27 @@ function createInitialState(): {
   );
   const activeGenreId = shared?.genreId ?? 'platformer';
   const editorConfig = StorageRepository.loadEditorConfig();
+  const racingGarage = StorageRepository.loadRacingGarage();
+  const racingCareer = StorageRepository.loadRacingCareer();
   SoundEngine.setMixConfig({
     bgmVolume: editorConfig.audio.bgmVolume,
     sfxVolume: editorConfig.audio.sfxVolume,
     preferredWave: editorConfig.audio.preferredWave
   });
+  const initWorldVariation = shared ? initialBundle.blueprint.worldVariation : null;
+  const initRacingContract = shared ? (initialBundle.blueprint.racingContract ?? null) : null;
   const world = GameSimulation.createLevelWorld(
     startLevel,
     shared ? initialBundle.character : null,
     activeGenreId,
-    editorConfig
+    editorConfig,
+    {
+      worldVariation: initWorldVariation,
+      racingContract: initRacingContract,
+      racingLoadout: racingGarage,
+      excludeEnemies: shared ? !initialBundle.blueprint.prefabs.some((p) => p.role === 'enemy') : false,
+      excludePickups: shared ? !initialBundle.blueprint.prefabs.some((p) => p.role === 'pickup') : false
+    }
   );
   const deviceProfile = DeviceProfiler.createDeviceProfile('auto', true);
   const touchConfig = StorageRepository.loadTouchConfig() ?? DEFAULT_TOUCH_CONFIG;
@@ -230,7 +258,11 @@ function createInitialState(): {
       gamepad: false,
       rekam: false,
       multiplayer: false
-    }
+    },
+    activeWorldVariation: initWorldVariation,
+    activeRacingContract: initRacingContract,
+    racingGarage,
+    racingCareer
   };
   return { state, world, assetManager, initialBundle };
 }
@@ -346,6 +378,15 @@ export interface EngineStoreContextValue {
   startLocal2PGame: (mode: 'fighting' | 'pong') => void;
   setRecordedClip: (clip: AppUiState['recordedClip']) => void;
   markV4Checkpoint: (key: V4CheckpointKey, value?: boolean) => void;
+  selectRacingVehicleClass: (vehicleClass: RacingVehicleClass) => void;
+  setRacingHandlingAndEvent: (patch: {
+    handling?: RacingHandlingProfile;
+    event?: RacingEventKind;
+    camera?: RacingCameraProfile;
+  }) => void;
+  selectRacingCosmetic: (patch: { paintId?: string; liveryId?: string }) => void;
+  purchaseRacingUpgrade: (partId: string) => { ok: boolean; reason?: string };
+  cycleRacingCamera: () => RacingCameraProfile;
 }
 
 const EngineStoreContext = createContext<EngineStoreContextValue | null>(null);
@@ -545,7 +586,17 @@ export const EngineStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
       const nextSpd = genre?.speedMul ?? cur.speedMul;
 
       assetManagerRef.current.loadLevelBundle(lvl);
-      const nextWorld = GameSimulation.createLevelWorld(lvl, cur.customCharacter, nextGenreId, cur.editorConfig);
+      const bp = bundleRef.current?.blueprint;
+      const useVariation = bp && bp.genreId === nextGenreId ? (cur.activeWorldVariation ?? bp.worldVariation) : null;
+      const excludeEnemies = bp && bp.genreId === nextGenreId ? !bp.prefabs.some((p) => p.role === 'enemy') : false;
+      const excludePickups = bp && bp.genreId === nextGenreId ? !bp.prefabs.some((p) => p.role === 'pickup') : false;
+      const nextWorld = GameSimulation.createLevelWorld(lvl, cur.customCharacter, nextGenreId, cur.editorConfig, {
+        worldVariation: useVariation,
+        racingContract: nextGenreId === 'racing' ? cur.activeRacingContract : null,
+        racingLoadout: cur.racingGarage,
+        excludeEnemies,
+        excludePickups
+      });
       activeWorldRef.current = nextWorld;
 
       const nextAnalytics = cur.analyticsEnabled
@@ -587,7 +638,27 @@ export const EngineStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const launchBlueprint = useCallback((bp: GeneratedGameBlueprintSpec) => {
     assetManagerRef.current.loadLevelBundle(1);
     const cur = stateRef.current;
-    const nextWorld = GameSimulation.createLevelWorld(1, cur.customCharacter, bp.genreId, cur.editorConfig);
+    const baseGarage = cur.racingGarage ?? StorageRepository.loadRacingGarage();
+    const nextGarage = bp.racingContract
+      ? sanitizeGarageLoadout({
+          ...baseGarage,
+          vehicleClass: bp.racingContract.vehicleClass,
+          handling: bp.racingContract.handling,
+          event: bp.racingContract.event,
+          camera: bp.racingContract.camera
+        })
+      : baseGarage;
+    if (bp.racingContract) StorageRepository.saveRacingGarage(nextGarage);
+
+    const excludeEnemies = !bp.prefabs.some((p) => p.role === 'enemy');
+    const excludePickups = !bp.prefabs.some((p) => p.role === 'pickup');
+    const nextWorld = GameSimulation.createLevelWorld(1, cur.customCharacter, bp.genreId, cur.editorConfig, {
+      worldVariation: bp.worldVariation,
+      racingContract: bp.racingContract ?? null,
+      racingLoadout: nextGarage,
+      excludeEnemies,
+      excludePickups
+    });
     activeWorldRef.current = nextWorld;
     const seen = new Set<string>();
     const mergedRules = [...bp.rules, ...cur.eventRules].filter((r) => {
@@ -612,6 +683,9 @@ export const EngineStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
       weather: bp.weather,
       aiMode: bp.aiMode,
       eventRules: mergedRules,
+      activeWorldVariation: bp.worldVariation,
+      activeRacingContract: bp.racingContract ?? null,
+      racingGarage: nextGarage,
       hud: GameSimulation.toHudSnapshot(
         nextWorld,
         prev.deviceProfile.targetFps,
@@ -713,6 +787,20 @@ export const EngineStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
       });
       StorageRepository.saveEditorConfig(syncedEditor);
 
+      const nextGarage = bp.racingContract
+        ? sanitizeGarageLoadout({
+            ...(cur.racingGarage ?? StorageRepository.loadRacingGarage()),
+            vehicleClass: bp.racingContract.vehicleClass,
+            handling: bp.racingContract.handling,
+            event: bp.racingContract.event,
+            camera: bp.racingContract.camera
+          })
+        : (cur.racingGarage ?? StorageRepository.loadRacingGarage());
+      if (bp.racingContract) StorageRepository.saveRacingGarage(nextGarage);
+
+      const excludeEnemies = !bp.prefabs.some((p) => p.role === 'enemy');
+      const excludePickups = !bp.prefabs.some((p) => p.role === 'pickup');
+
       const nextBaseState: AppUiState = {
         ...cur,
         gameName: nextSpec.gameName,
@@ -730,6 +818,9 @@ export const EngineStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
         eventRules: mergedRules,
         editorConfig: syncedEditor,
         local2pMode: bp.genreId === 'pong',
+        activeWorldVariation: bp.worldVariation,
+        activeRacingContract: bp.racingContract ?? null,
+        racingGarage: nextGarage,
         v4Checkpoints: {
           validasi: true,
           keamanan: cur.v4Checkpoints?.keamanan ?? false,
@@ -745,7 +836,13 @@ export const EngineStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
 
       if (launchNow) {
         assetManagerRef.current.loadLevelBundle(1);
-        const nextWorld = GameSimulation.createLevelWorld(1, bundle.character, bp.genreId, syncedEditor);
+        const nextWorld = GameSimulation.createLevelWorld(1, bundle.character, bp.genreId, syncedEditor, {
+          worldVariation: bp.worldVariation,
+          racingContract: bp.racingContract ?? null,
+          racingLoadout: nextGarage,
+          excludeEnemies,
+          excludePickups
+        });
         activeWorldRef.current = nextWorld;
         setState((prev) => ({
           ...prev,
@@ -847,7 +944,9 @@ export const EngineStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
         gravityMul: nextSpec.gravityMul,
         practiceMode: nextSpec.practiceMode,
         physicsDebug: nextSpec.physicsDebug,
-        customBytecodeSrc: nextSpec.customBytecodeSrc
+        customBytecodeSrc: nextSpec.customBytecodeSrc,
+        activeWorldVariation: result.bundle.blueprint.worldVariation,
+        activeRacingContract: result.bundle.blueprint.racingContract ?? cur.activeRacingContract ?? null
       };
       recordV4Snapshot('Refine', `Refine v${result.bundle.revision}: ${nextSpec.gameName}`, nextRefinedState);
       setV4SpecDraft(buildV4SpecFromState(nextRefinedState, v4DraftRef.current.hp, v4DraftRef.current.entitiesCount));
@@ -1029,7 +1128,31 @@ export const EngineStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
       if (world.status === 'victory') {
         SoundEngine.stopTracker();
         saveProgress('auto');
-        setState((prev) => ({ ...prev, shellState: 'VICTORY', hud }));
+        if (world.racingRuntime) {
+          const rt = world.racingRuntime;
+          const completed = applyRaceCompletionToCareer(
+            cur.racingCareer ?? createDefaultRacingCareer(),
+            {
+              biome: rt.biome,
+              position: rt.playerPosition,
+              totalRacers: rt.totalRacers,
+              elapsedSec: rt.elapsedSec,
+              driftScore: rt.driftScore,
+              vehicleClass: rt.vehicleClass,
+              event: rt.event
+            }
+          );
+          StorageRepository.saveRacingCareer(completed.nextCareer);
+          setState((prev) => ({
+            ...prev,
+            shellState: 'VICTORY',
+            hud,
+            racingCareer: completed.nextCareer,
+            statusBanner: `Finis #${rt.playerPosition}/${rt.totalRacers} · +${completed.rewardCredits} Kredit Balap${completed.isNewBestTime ? ' · REKOR BARU!' : ''}`
+          }));
+        } else {
+          setState((prev) => ({ ...prev, shellState: 'VICTORY', hud }));
+        }
         return;
       }
       if (world.status === 'gameover') {
@@ -1721,6 +1844,130 @@ export const EngineStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
     [showBanner]
   );
 
+  const selectRacingVehicleClass = useCallback((vehicleClass: RacingVehicleClass) => {
+    const cur = stateRef.current;
+    const baseGarage = cur.racingGarage ?? StorageRepository.loadRacingGarage();
+    const spec = VEHICLE_CLASS_SPECS[vehicleClass];
+    const nextGarage = sanitizeGarageLoadout({
+      ...baseGarage,
+      vehicleClass,
+      handling: spec.defaultHandling
+    });
+    StorageRepository.saveRacingGarage(nextGarage);
+    const nextContract: RacingContract | null = cur.activeRacingContract
+      ? { ...cur.activeRacingContract, vehicleClass, handling: nextGarage.handling }
+      : null;
+    if (activeWorldRef.current.racingRuntime) {
+      activeWorldRef.current.racingLoadout = nextGarage;
+      activeWorldRef.current.racingRuntime.tuning = computeGarageTuning(nextGarage).afterTuning;
+    }
+    setState((prev) => ({
+      ...prev,
+      racingGarage: nextGarage,
+      activeRacingContract: nextContract,
+      statusBanner: `Kendaraan: ${spec.label} (Restart atau Lanjut untuk menerapkan kelas baru).`
+    }));
+  }, []);
+
+  const setRacingHandlingAndEvent = useCallback(
+    (patch: {
+      handling?: RacingHandlingProfile;
+      event?: RacingEventKind;
+      camera?: RacingCameraProfile;
+    }) => {
+      const cur = stateRef.current;
+      const baseGarage = cur.racingGarage ?? StorageRepository.loadRacingGarage();
+      const nextGarage = sanitizeGarageLoadout({ ...baseGarage, ...patch });
+      StorageRepository.saveRacingGarage(nextGarage);
+      const nextContract: RacingContract | null = cur.activeRacingContract
+        ? {
+            ...cur.activeRacingContract,
+            handling: nextGarage.handling,
+            event: nextGarage.event,
+            camera: nextGarage.camera
+          }
+        : null;
+      if (activeWorldRef.current.racingRuntime) {
+        activeWorldRef.current.racingLoadout = nextGarage;
+        if (patch.camera) activeWorldRef.current.racingRuntime.camera = patch.camera;
+      }
+      setState((prev) => ({
+        ...prev,
+        racingGarage: nextGarage,
+        activeRacingContract: nextContract,
+        hud: GameSimulation.toHudSnapshot(
+          activeWorldRef.current,
+          prev.deviceProfile.targetFps,
+          prev.deviceProfile.dynamicScale,
+          prev.aiMode
+        )
+      }));
+    },
+    []
+  );
+
+  const selectRacingCosmetic = useCallback((patch: { paintId?: string; liveryId?: string }) => {
+    const cur = stateRef.current;
+    const baseGarage = cur.racingGarage ?? StorageRepository.loadRacingGarage();
+    const nextGarage = sanitizeGarageLoadout({ ...baseGarage, ...patch });
+    StorageRepository.saveRacingGarage(nextGarage);
+    if (activeWorldRef.current) {
+      activeWorldRef.current.racingLoadout = nextGarage;
+    }
+    setState((prev) => ({
+      ...prev,
+      racingGarage: nextGarage,
+      statusBanner: 'Tampilan kosmetik diperbarui (0 perubahan stat fisik).'
+    }));
+  }, []);
+
+  const purchaseRacingUpgrade = useCallback(
+    (partId: string): { ok: boolean; reason?: string } => {
+      const cur = stateRef.current;
+      const baseGarage = cur.racingGarage ?? StorageRepository.loadRacingGarage();
+      const career = cur.racingCareer ?? createDefaultRacingCareer();
+      const res = validateUpgradePurchase({
+        partId,
+        loadout: baseGarage,
+        credits: career.credits
+      });
+      if (!res.ok) {
+        if (res.reason) showBanner(res.reason);
+        return { ok: false, reason: res.reason };
+      }
+      const nextCareer: RacingCareerRecord = {
+        ...career,
+        credits: res.nextCredits
+      };
+      StorageRepository.saveRacingGarage(res.nextLoadout);
+      StorageRepository.saveRacingCareer(nextCareer);
+      if (activeWorldRef.current.racingRuntime && res.tuningPreview) {
+        activeWorldRef.current.racingLoadout = res.nextLoadout;
+        activeWorldRef.current.racingRuntime.tuning = res.tuningPreview.afterTuning;
+      }
+      setState((prev) => ({
+        ...prev,
+        racingGarage: res.nextLoadout,
+        racingCareer: nextCareer,
+        statusBanner: `${res.part?.name ?? 'Upgrade'} terpasang! Sisa kredit: ${res.nextCredits}`
+      }));
+      return { ok: true };
+    },
+    [showBanner]
+  );
+
+  const cycleRacingCamera = useCallback((): RacingCameraProfile => {
+    const order: RacingCameraProfile[] = ['chase', 'hood', 'cockpit', 'replay'];
+    const cur = stateRef.current;
+    const currentCam =
+      activeWorldRef.current.racingRuntime?.camera ??
+      cur.racingGarage?.camera ??
+      'chase';
+    const nextCam = order[(order.indexOf(currentCam) + 1) % order.length];
+    setRacingHandlingAndEvent({ camera: nextCam });
+    return nextCam;
+  }, [setRacingHandlingAndEvent]);
+
   return (
     <EngineStoreContext.Provider
       value={{
@@ -1781,7 +2028,12 @@ export const EngineStoreProvider: React.FC<{ children: React.ReactNode }> = ({ c
         applyCapabilityRecommendations,
         startLocal2PGame,
         setRecordedClip,
-        markV4Checkpoint
+        markV4Checkpoint,
+        selectRacingVehicleClass,
+        setRacingHandlingAndEvent,
+        selectRacingCosmetic,
+        purchaseRacingUpgrade,
+        cycleRacingCamera
       }}
     >
       {children}

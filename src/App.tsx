@@ -54,8 +54,8 @@ const EngineShellRouter: React.FC = () => {
 
       {state.statusBanner && (
         <div
-          className={`fixed inset-x-0 z-50 flex justify-center px-4 pointer-events-none ${
-            state.shellState === 'PLAYING' ? 'top-28 md:bottom-4 md:top-auto' : 'bottom-16 md:bottom-4'
+          className={`fixed inset-x-0 z-30 flex justify-center px-4 pointer-events-none ${
+            state.shellState === 'PLAYING' ? 'top-28 md:bottom-11 md:top-auto' : 'top-3'
           }`}
         >
           <div

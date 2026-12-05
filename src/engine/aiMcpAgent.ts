@@ -493,6 +493,57 @@ export const AiMcpAgent = {
       !(excludesEnemies && /enemy|enemies|defeat|boss|duel|guard|sentinel|foe/i.test(quest))
     );
     if (refinedQuests.length === 0) refinedQuests.push('Explore the world and reach the final landmark');
+    const isRacingRefine =
+      genreId === 'racing' ||
+      /\b(balap|racing|race|drift|circuit|motor|mobil|truk|truck|suv|offroad|kokpit|cockpit)\b/i.test(q);
+    if (isRacingRefine && /\b(balap|racing|race|drift|circuit)\b/i.test(q)) {
+      genreId = 'racing';
+      changes.push('Genre -> Hybrid 3D Racing');
+    }
+
+    let nextRacingContract = currentBundle.blueprint.racingContract;
+    if (genreId === 'racing') {
+      const baseContract =
+        nextRacingContract ??
+        MeshAndBlueprintGenerators.createRacingContractFromPrompt(currentBundle.seed, raw || currentState.gameName);
+      let nextVehicle = baseContract.vehicleClass;
+      if (/\b(motor|motorcycle|superbike)\b/i.test(q)) nextVehicle = 'motorcycle';
+      else if (/\b(truck|truk)\b/i.test(q)) nextVehicle = 'truck';
+      else if (/\b(suv)\b/i.test(q)) nextVehicle = 'suv';
+      else if (/\b(offroad|rally)\b/i.test(q)) nextVehicle = 'offroad';
+      else if (/\b(car|mobil|sedan|coupe)\b/i.test(q)) nextVehicle = 'car';
+
+      let nextHandling = baseContract.handling;
+      if (/\b(drift)\b/i.test(q)) nextHandling = 'drift';
+      else if (/\b(simulasi|simulation|realistis)\b/i.test(q)) nextHandling = 'simulation';
+      else if (/\b(arcade)\b/i.test(q)) nextHandling = 'arcade';
+
+      let nextCamera = baseContract.camera;
+      if (/\b(kokpit|cockpit|first[- ]person|fps)\b/i.test(q)) nextCamera = 'cockpit';
+      else if (/\b(hood|kap)\b/i.test(q)) nextCamera = 'hood';
+      else if (/\b(replay)\b/i.test(q)) nextCamera = 'replay';
+      else if (/\b(chase|belakang)\b/i.test(q)) nextCamera = 'chase';
+
+      let nextBiome = baseContract.route.biome;
+      if (/\b(gunung|mountain)\b/i.test(q)) nextBiome = 'mountain';
+      else if (/\b(gurun|desert)\b/i.test(q)) nextBiome = 'desert';
+      else if (/\b(hutan|forest)\b/i.test(q)) nextBiome = 'forest';
+      else if (/\b(pantai|coast)\b/i.test(q)) nextBiome = 'coast';
+      else if (/\b(kota|city)\b/i.test(q)) nextBiome = 'city';
+      else if (/\b(highway|tol)\b/i.test(q)) nextBiome = 'highway';
+
+      nextRacingContract = {
+        ...baseContract,
+        vehicleClass: nextVehicle,
+        handling: nextHandling,
+        camera: nextCamera,
+        route: {
+          ...baseContract.route,
+          biome: nextBiome
+        }
+      };
+    }
+
     const updatedBlueprint: GeneratedGameBlueprintSpec = {
       ...currentBundle.blueprint,
       enginePattern,
@@ -504,6 +555,7 @@ export const AiMcpAgent = {
         renderMode,
         tileSize: renderMode === '3D-Stack' ? 1 : 16
       },
+      racingContract: nextRacingContract,
       prefabs: currentBundle.blueprint.prefabs.filter((prefab) =>
         !(excludesEnemies && prefab.role === 'enemy') &&
         !(excludesPickups && prefab.role === 'pickup')
@@ -831,3 +883,173 @@ export const SharedKnowledgeBase = new AgentKnowledgeBase({ maxEntries: 256, max
 ].forEach((seed) => {
   SharedKnowledgeBase.add(seed);
 });
+
+export type NpcWorldCommandKind =
+  | 'STOP_MOVEMENT'
+  | 'MOVE_TO'
+  | 'PATROL'
+  | 'FOLLOW'
+  | 'GUARD'
+  | 'INVESTIGATE'
+  | 'FLEE'
+  | 'ATTACK'
+  | 'DEFEND'
+  | 'HELP'
+  | 'REST';
+
+export interface NpcWorldCommand {
+  npcId: string;
+  kind: NpcWorldCommandKind;
+  targetEntity: number;
+  priority: number;
+  decisionTick: number;
+  reasonCode: string;
+}
+
+const NPC_REASON_RE = /^[A-Za-z0-9_-]{1,48}$/;
+const NPC_CTRL_RE = /[\u0000-\u001F\u007F]/;
+
+export function isValidNpcWorldCommand(cmd: NpcWorldCommand): boolean {
+  if (!cmd || typeof cmd !== 'object') return false;
+  if (typeof cmd.npcId !== 'string' || cmd.npcId.trim().length === 0 || cmd.npcId.length > 64 || NPC_CTRL_RE.test(cmd.npcId)) {
+    return false;
+  }
+  if (!Number.isInteger(cmd.targetEntity) || cmd.targetEntity < -1) return false;
+  if (!Number.isInteger(cmd.priority) || cmd.priority < 0 || cmd.priority > 100) return false;
+  if (!Number.isInteger(cmd.decisionTick) || cmd.decisionTick < 0) return false;
+  if (typeof cmd.reasonCode !== 'string' || !NPC_REASON_RE.test(cmd.reasonCode)) return false;
+  return true;
+}
+
+/**
+ * Bounded FIFO ring-buffer queue from MungilEngine RUN77: rejects invalid/overflow commands
+ * explicitly via rejectedCount instead of silently overwriting unconsumed intents.
+ */
+export class NpcWorldCommandQueue {
+  static readonly MAX_CAPACITY = 128;
+  private readonly buffer: Array<NpcWorldCommand | null>;
+  private readIdx = 0;
+  private writeIdx = 0;
+  private count = 0;
+  rejectedCount = 0;
+
+  constructor(capacity = 32) {
+    const boundedCap = Math.min(NpcWorldCommandQueue.MAX_CAPACITY, Math.max(1, Math.floor(capacity)));
+    this.buffer = new Array<NpcWorldCommand | null>(boundedCap).fill(null);
+  }
+
+  get capacity(): number {
+    return this.buffer.length;
+  }
+
+  get size(): number {
+    return this.count;
+  }
+
+  offer(command: NpcWorldCommand): boolean {
+    if (!isValidNpcWorldCommand(command) || this.count >= this.buffer.length) {
+      this.rejectedCount++;
+      return false;
+    }
+    this.buffer[this.writeIdx] = command;
+    this.writeIdx = (this.writeIdx + 1) % this.buffer.length;
+    this.count++;
+    return true;
+  }
+
+  drain(limit = 16): NpcWorldCommand[] {
+    const capped = Math.min(64, Math.max(1, Math.floor(limit)));
+    const out: NpcWorldCommand[] = [];
+    while (this.count > 0 && out.length < capped) {
+      const next = this.buffer[this.readIdx];
+      this.buffer[this.readIdx] = null;
+      this.readIdx = (this.readIdx + 1) % this.buffer.length;
+      this.count--;
+      if (next) out.push(next);
+    }
+    return out;
+  }
+}
+
+export interface BoundedNpcAgent {
+  npcId: string;
+  hp: number;
+  maxHp: number;
+  homeAnchor: number;
+  threatEntity: number;
+  allyEntity: number;
+}
+
+export interface BoundedNpcSchedulerResult {
+  nextCursor: number;
+  visitedCount: number;
+  commands: NpcWorldCommand[];
+}
+
+/**
+ * Bounded per-tick NPC scheduler (max 64 visits/tick) with critical-HP retreat to the agent's
+ * configured homeAnchor, aligned with MungilEngine commits b4da011 & 228ec27.
+ */
+export function stepBoundedNpcScheduler(
+  agents: readonly BoundedNpcAgent[],
+  cursor: number,
+  workBudget: number,
+  decisionTick: number,
+  homeAnchorFallback = 0
+): BoundedNpcSchedulerResult {
+  if (agents.length === 0 || !Number.isFinite(workBudget) || workBudget <= 0) {
+    return { nextCursor: 0, visitedCount: 0, commands: [] };
+  }
+  const safeCursor = ((Math.trunc(cursor) % agents.length) + agents.length) % agents.length;
+  const visitLimit = Math.min(agents.length, 4096, Math.min(64, Math.max(1, Math.floor(workBudget))));
+  const commands: NpcWorldCommand[] = [];
+  let idx = safeCursor;
+  for (let visited = 0; visited < visitLimit; visited++) {
+    const agent = agents[idx];
+    const hpRatio = agent.maxHp > 0 ? agent.hp / agent.maxHp : 0;
+    const anchor = Number.isInteger(agent.homeAnchor) && agent.homeAnchor >= 0 ? agent.homeAnchor : homeAnchorFallback;
+    if (hpRatio <= 0.3) {
+      commands.push({
+        npcId: agent.npcId,
+        kind: 'FLEE',
+        targetEntity: anchor,
+        priority: 92,
+        decisionTick: Math.max(0, Math.trunc(decisionTick)),
+        reasonCode: 'critical-health'
+      });
+    } else if (agent.threatEntity >= 0) {
+      commands.push({
+        npcId: agent.npcId,
+        kind: 'ATTACK',
+        targetEntity: agent.threatEntity,
+        priority: 72,
+        decisionTick: Math.max(0, Math.trunc(decisionTick)),
+        reasonCode: 'threat-engaged'
+      });
+    } else if (agent.allyEntity >= 0) {
+      commands.push({
+        npcId: agent.npcId,
+        kind: 'FOLLOW',
+        targetEntity: agent.allyEntity,
+        priority: 45,
+        decisionTick: Math.max(0, Math.trunc(decisionTick)),
+        reasonCode: 'escort-ally'
+      });
+    } else {
+      commands.push({
+        npcId: agent.npcId,
+        kind: 'PATROL',
+        targetEntity: anchor,
+        priority: 30,
+        decisionTick: Math.max(0, Math.trunc(decisionTick)),
+        reasonCode: 'sector-patrol'
+      });
+    }
+    idx = (idx + 1) % agents.length;
+  }
+  return {
+    nextCursor: idx,
+    visitedCount: visitLimit,
+    commands
+  };
+}

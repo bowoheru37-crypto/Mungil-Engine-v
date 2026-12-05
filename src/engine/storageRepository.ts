@@ -17,6 +17,15 @@ import {
   WorldSaveProgress
 } from './types';
 
+import {
+  createDefaultGarageLoadout,
+  createDefaultRacingCareer,
+  type RacingCareerRecord,
+  type RacingGarageLoadout,
+  sanitizeGarageLoadout,
+  sanitizeRacingCareer
+} from './racingGarage';
+
 const KEY_SAVE_PREFIX = 'mungil_v7_save_';
 const KEY_TOUCH = 'mungil_v7_touch';
 const KEY_EDITOR_CONFIG = 'mungil_v7_editor_config';
@@ -26,6 +35,8 @@ const KEY_PIXEL_GRID = 'mungil_v7_pixel_grid';
 const KEY_TILEMAP = 'mungil_v7_tilemap';
 const KEY_EVENT_RULES = 'mungil_v7_event_rules';
 const KEY_WIZARD_GAMES = 'mungil_v7_wizard_games';
+const KEY_RACING_GARAGE = 'mungil_v7_racing_garage';
+const KEY_RACING_CAREER = 'mungil_v7_racing_career';
 
 export interface ParsedSaveResult {
   data: SaveSlotData;
@@ -415,5 +426,33 @@ export const StorageRepository = {
 
   saveTilemap(tiles: number[]): void {
     writeItem(KEY_TILEMAP, tiles.join(','));
+  },
+
+  loadRacingGarage(): RacingGarageLoadout {
+    const raw = readItem(KEY_RACING_GARAGE);
+    if (!raw) return createDefaultGarageLoadout('car');
+    try {
+      return sanitizeGarageLoadout(JSON.parse(raw));
+    } catch {
+      return createDefaultGarageLoadout('car');
+    }
+  },
+
+  saveRacingGarage(loadout: RacingGarageLoadout): boolean {
+    return writeItem(KEY_RACING_GARAGE, JSON.stringify(sanitizeGarageLoadout(loadout)));
+  },
+
+  loadRacingCareer(): RacingCareerRecord {
+    const raw = readItem(KEY_RACING_CAREER);
+    if (!raw) return createDefaultRacingCareer();
+    try {
+      return sanitizeRacingCareer(JSON.parse(raw));
+    } catch {
+      return createDefaultRacingCareer();
+    }
+  },
+
+  saveRacingCareer(career: RacingCareerRecord): boolean {
+    return writeItem(KEY_RACING_CAREER, JSON.stringify(sanitizeRacingCareer(career)));
   }
 };

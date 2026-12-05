@@ -25,6 +25,34 @@ export function fastClampDt(dtSec: number): number {
   return Math.min(QolbuConstants.DT_MAX_SEC, Math.max(QolbuConstants.DT_MIN_SEC, dtSec));
 }
 
+const TRIG_LUT_SIZE = 1024;
+const TRIG_LUT_MASK = TRIG_LUT_SIZE - 1;
+const TWO_PI = Math.PI * 2;
+const RAD_TO_LUT = TRIG_LUT_SIZE / TWO_PI;
+const SIN_LUT = new Float32Array(TRIG_LUT_SIZE);
+const COS_LUT = new Float32Array(TRIG_LUT_SIZE);
+for (let i = 0; i < TRIG_LUT_SIZE; i++) {
+  const rad = (i / TRIG_LUT_SIZE) * TWO_PI;
+  SIN_LUT[i] = Math.sin(rad);
+  COS_LUT[i] = Math.cos(rad);
+}
+
+/**
+ * 1024-entry precomputed trigonometric lookup table inspired by T3d-Engine PS2 LUT optimization.
+ */
+export const FastTrig = {
+  sin(rad: number): number {
+    if (!Number.isFinite(rad)) return 0;
+    const idx = Math.floor(rad * RAD_TO_LUT) & TRIG_LUT_MASK;
+    return SIN_LUT[idx];
+  },
+  cos(rad: number): number {
+    if (!Number.isFinite(rad)) return 1;
+    const idx = Math.floor(rad * RAD_TO_LUT) & TRIG_LUT_MASK;
+    return COS_LUT[idx];
+  }
+} as const;
+
 export function isValidMove(prevX: number, prevY: number, nextX: number, nextY: number): boolean {
   if (!Number.isFinite(prevX) || !Number.isFinite(prevY) || !Number.isFinite(nextX) || !Number.isFinite(nextY)) {
     return false;

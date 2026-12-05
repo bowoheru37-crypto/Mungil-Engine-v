@@ -84,4 +84,9 @@ The safe discovery, deduplication, license-provenance, claim-extraction, capabil
 
 ## Status
 
-Source and regression-test changes are committed on the feature branch. CI, browser interaction, actual playable world assembly and physical-device profiling remain pending.
+Engineering Gates 1–5 are implemented in code:
+- `buildRuntimeWorldLayoutFromVariation` and `validateWorldVariationPlayability` (`src/engine/proceduralWorld.ts`) materialize `GeneratedWorldVariationSpec` into playable `GameWorld` platforms/hazards/spawn/gate/pickups with BFS start-to-goal reachability verification and prompt exclusion enforcement.
+- Precomputed biome shading LUTs (`getBiomeTileShadingLut`) and cardinal auto-tile bevels (`computeCardinalAutoTileMask`) are wired into `src/canvas/gameCanvasRenderers.ts`, alongside seeded `landmarks` and `hazards` rendering.
+- Standalone HTML5 export (`buildStandalonePlayableHtml`) now serializes seeded `worldVariation` layouts and dedicated playable Hybrid Racing tracks.
+- 50-case property/fuzz seed tests, BFS reachability tests, and `GameSimulation` runtime integration tests cover Unicode seeds, exclusions, and racing HUD telemetry.
+- Gates 7–8 (authenticated public WebSocket multiplayer and physical Itel A70 WebView/Android profiling) remain deferred until backend auth and physical-device test runs exist.

@@ -1,4 +1,14 @@
 import type { UnifiedEditorConfig } from './editorSuite';
+import type {
+  RacingCameraProfile,
+  RacingContract,
+  RacingEventKind,
+  RacingHandlingProfile,
+  RacingVehicleClass
+} from './racingContracts';
+import type { RacingCareerRecord, RacingGarageLoadout } from './racingGarage';
+import type { GeneratedWorldVariationSpec } from './proceduralWorld';
+export type { GeneratedWorldVariationSpec };
 
 export type LanguageCode = 'id' | 'en' | 'ja' | 'ko' | 'es';
 
@@ -325,6 +335,22 @@ export interface HudSnapshot {
   trackDist: number;
   speedKmh: number;
   vnDialog: VnDialogView | null;
+  biome?: string;
+  worldTileCount?: number;
+  raceLap?: number;
+  raceTotalLaps?: number;
+  racePosition?: number;
+  raceTotalRacers?: number;
+  raceDriftScore?: number;
+  raceNitro?: number;
+  raceCamera?: RacingCameraProfile;
+  raceHandling?: RacingHandlingProfile;
+  raceVehicleClass?: RacingVehicleClass;
+  raceBiome?: string;
+  raceEvent?: RacingEventKind;
+  raceElapsedSec?: number;
+  raceBestLapSec?: number | null;
+  raceSurface?: string;
 }
 
 export interface GeneratedCharacterSpec {
@@ -510,23 +536,6 @@ export interface BlueprintPrefabSpec {
   collider: string;
 }
 
-export interface GeneratedWorldVariationSpec {
-  seed: number;
-  variationKey: string;
-  renderMode: RenderMode;
-  biome: string;
-  mapLayout: string;
-  tileSet: string;
-  terrainPattern: string;
-  routePattern: string;
-  widthTiles: number;
-  heightTiles: number;
-  tileSize: number;
-  landmarks: string[];
-  tileRows: string[];
-  tileLegend: { floor: string; wall: string; hazard: string; decor: string; spawn: string; goal: string };
-  solidTiles: string[];
-}
 
 export interface BlueprintBudgetReport {
   targetFps: number;
@@ -575,11 +584,20 @@ export interface GeneratedGameBlueprintSpec {
   styleId: ArtStyleId;
   weather: WeatherKind;
   worldVariation: GeneratedWorldVariationSpec;
+  /** Present only when the prompt explicitly resolves to the racing genre. */
+  racingContract?: RacingContract;
   aiMode: AiPlayMode;
   repoStack: string[];
   prefabs: BlueprintPrefabSpec[];
   levelQuests: string[];
   rules: EventRuleSpec[];
+  /** Seeded content selectors; consumers resolve these IDs to lightweight assets/configs. */
+  mapLayoutId?: string;
+  tileSetId?: string;
+  musicMoodId?: string;
+  hudPresetId?: string;
+  controlPresetId?: string;
+  mechanicProfileId?: string;
   budgetReport: BlueprintBudgetReport;
 }
 
@@ -805,4 +823,8 @@ export interface AppUiState {
     rekam: boolean;
     multiplayer: boolean;
   };
+  activeWorldVariation?: GeneratedWorldVariationSpec | null;
+  activeRacingContract?: RacingContract | null;
+  racingGarage?: RacingGarageLoadout;
+  racingCareer?: RacingCareerRecord;
 }

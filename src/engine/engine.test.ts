@@ -22,11 +22,20 @@ import {
   solveTwoBoneIK,
   validateMeshAndAsset
 } from './architecture12Layers';
-import { AgentKnowledgeBase, AiMcpAgent, SharedKnowledgeBase } from './aiMcpAgent';
+import {
+  AgentKnowledgeBase,
+  AiMcpAgent,
+  NpcWorldCommandQueue,
+  SharedKnowledgeBase,
+  stepBoundedNpcScheduler
+} from './aiMcpAgent';
 import { BytecodeVm } from './bytecodeVm';
-import { Generators } from './generators';
+import { GameSimulation } from './gameSimulation';
+import { formatCompactScore } from '../canvas/gameCanvasRenderers';
+import { Generators, generatePaletteHarmonyFromPrompt, getPromptPaletteTheme } from './generators';
 import { MeshAndBlueprintGenerators } from './meshAndBlueprintGenerators';
-import { generateWorldVariation } from './proceduralWorld';
+import { computeCardinalAutoTileMask, generateWorldVariation } from './proceduralWorld';
+import { createRacingContract } from './racingContracts';
 import { isValidMove, validateMoveBounds } from './qolbuCore';
 import { QolbuSpace3DMath } from './qolbuSpace3D';
 import { SceneHierarchy } from './sceneHierarchy';
@@ -991,6 +1000,164 @@ test('GameSimulation spawns FloaterPool & LightPool entries, decays trauma, and 
   const fallDv = world.player.vy - 100;
   assert.ok(fallDv > riseDv * 1.3);
 });
+
+test('Merged cross-repo modules: prompt palette boundaries, LiteMber auto-tiling, RUN77 NPC queue/scheduler, racing facade, and SectIdle formatter', () => {
+  // Mungil-engine-prompt-: whole-word boundary matches prevent substring collisions ("es" inside "heroes", "api" inside "rapid")
+  assert.equal(getPromptPaletteTheme('heroes in rapid transit'), null);
+  assert.equal(getPromptPaletteTheme('api naga membara'), 'fire');
+  assert.equal(getPromptPaletteTheme('frost cavern'), 'ice');
+  assert.equal(getPromptPaletteTheme('hutan rimba'), 'forest');
+  assert.equal(getPromptPaletteTheme('obsidian void'), 'void');
+  const firePalette = generatePaletteHarmonyFromPrompt(42, 'api naga', 'cyberpunk');
+  assert.equal(firePalette.theme, 'fire');
+  assert.match(firePalette.primary, /^#[0-9a-f]{6}$/);
+
+  // LiteMber: 4-bit cardinal auto-tile mask (N=1, E=2, S=4, W=8)
+  const tileGrid = [
+    '#####',
+    '#...#',
+    '#.#.#',
+    '#...#',
+    '#####'
+  ];
+  const centerPillar = computeCardinalAutoTileMask(tileGrid, 2, 2, '#');
+  assert.equal(centerPillar.mask, 0);
+  assert.equal(centerPillar.topEdgeHighlight, true);
+  assert.equal(centerPillar.leftBorder, true);
+  const topLeftCorner = computeCardinalAutoTileMask(tileGrid, 0, 0, '#');
+  assert.equal(topLeftCorner.mask, 2 | 4); // East + South
+  assert.equal(topLeftCorner.topEdgeHighlight, true);
+  assert.equal(topLeftCorner.rightBorder, false);
+
+  // MungilEngine RUN77 + b4da011 + 228ec27: bounded queue overflow rejection & bounded NPC scheduler
+  const queue = new NpcWorldCommandQueue(2);
+  assert.equal(
+    queue.offer({ npcId: 'guard_1', kind: 'PATROL', targetEntity: -1, priority: 30, decisionTick: 1, reasonCode: 'patrol' }),
+    true
+  );
+  assert.equal(
+    queue.offer({ npcId: 'bad\u0007', kind: 'PATROL', targetEntity: -1, priority: 30, decisionTick: 1, reasonCode: 'patrol' }),
+    false
+  );
+  assert.equal(
+    queue.offer({ npcId: 'guard_2', kind: 'GUARD', targetEntity: 2, priority: 50, decisionTick: 2, reasonCode: 'guard' }),
+    true
+  );
+  assert.equal(
+    queue.offer({ npcId: 'guard_3', kind: 'ATTACK', targetEntity: 9, priority: 80, decisionTick: 3, reasonCode: 'overflow' }),
+    false
+  );
+  assert.equal(queue.rejectedCount, 2);
+  assert.equal(queue.drain(1)[0].npcId, 'guard_1');
+
+  const manyAgents = Array.from({ length: 120 }, (_, i) => ({
+    npcId: `npc_${i}`,
+    hp: i === 0 ? 15 : 100,
+    maxHp: 100,
+    homeAnchor: 777 + i,
+    threatEntity: i === 1 ? 5 : -1,
+    allyEntity: -1
+  }));
+  const schedStep = stepBoundedNpcScheduler(manyAgents, 0, 999, 12);
+  assert.equal(schedStep.visitedCount, 64); // hard tick cap
+  assert.equal(schedStep.commands[0].kind, 'FLEE');
+  assert.equal(schedStep.commands[0].targetEntity, 777);
+  assert.equal(schedStep.commands[1].kind, 'ATTACK');
+
+  // Mungil-Engine-v Phase A Racing facade on GameSimulation
+  const raceContract = createRacingContract(77, { laps: 2, handling: 'arcade' });
+  const raceRuntime = GameSimulation.createRacingRuntime(raceContract);
+  const substeps = GameSimulation.stepRacingRuntime(raceRuntime, 0.1, {
+    throttle: 1,
+    brake: 0,
+    steer: 0,
+    handbrake: false
+  });
+  assert.ok(substeps >= 1);
+  assert.ok(raceRuntime.vehicle.speedMps > 0);
+  GameSimulation.resetRacingRuntime(raceRuntime);
+  assert.equal(raceRuntime.vehicle.speedMps, 0);
+
+  // SectIdle compact zero-alloc formatter
+  assert.equal(formatCompactScore(420), '420');
+  assert.equal(formatCompactScore(12_345), '12,345');
+  assert.equal(formatCompactScore(2_500_000), '2.5M');
+  assert.equal(formatCompactScore(-1500), '-1,500');
+  assert.equal(formatCompactScore(Number.NaN), '0');
+});
+
+test('GameSimulation materializes RUN48 worldVariation with exclusions and runs Hybrid Racing telemetry + HTML5 export', () => {
+  const forestForge = AiMcpAgent.runMultiAgentGameForge('2D forest dungeon tanpa musuh');
+  assert.equal(forestForge.blueprint.worldVariation.biome, 'forest');
+  assert.equal(forestForge.blueprint.prefabs.some((p) => p.kind === 'enemy'), false);
+
+  const worldForest = GameSimulation.createLevelWorld(1, null, 'platformer', undefined, {
+    worldVariation: forestForge.blueprint.worldVariation,
+    excludeEnemies: true,
+    excludePickups: false
+  });
+  assert.equal(worldForest.enemies.length, 0);
+  assert.ok(worldForest.def.platforms.length >= 1);
+  assert.equal(worldForest.worldVariation?.biome, 'forest');
+
+  const raceForge = AiMcpAgent.runMultiAgentGameForge('Buat game balap motor simulasi di pegunungan 3 km, 2 putaran, 2 lawan AI, kamera kokpit');
+  assert.equal(raceForge.blueprint.genreId, 'racing');
+  assert.ok(raceForge.blueprint.racingContract);
+
+  const raceWorld = GameSimulation.createLevelWorld(1, null, 'racing', undefined, {
+    racingContract: raceForge.blueprint.racingContract
+  });
+  assert.ok(raceWorld.racingRuntime);
+  assert.equal(raceWorld.racingRuntime?.vehicleClass, 'motorcycle');
+  assert.equal(raceWorld.racingRuntime?.camera, 'cockpit');
+  assert.equal(raceWorld.racingRuntime?.aiRivals.length, 2);
+
+  for (let i = 0; i < 45; i++) {
+    GameSimulation.stepGameWorld(
+      raceWorld,
+      {
+        moveX: 0,
+        moveY: -1,
+        jumpPressed: false,
+        jumpHeld: false,
+        attackPressed: false,
+        dashPressed: true,
+        burstPressed: false
+      },
+      0.02,
+      { physicsMode: 'Arcade', renderMode: '2.5D', weather: 'Cerah', practiceMode: false, speedMul: 1, gravityMul: 1, eventRules: [] },
+      'off'
+    );
+  }
+  const hudSnap = GameSimulation.toHudSnapshot(raceWorld, 60, 1, 'off');
+  assert.ok((hudSnap.speedKmh ?? 0) > 15);
+  assert.ok((raceWorld.racingRuntime?.totalDistanceM ?? 0) > 1);
+  assert.equal(hudSnap.raceCamera, 'cockpit');
+  assert.equal(hudSnap.raceTotalLaps, 2);
+
+  const racingHtml = Generators.buildStandalonePlayableHtml({
+    title: 'Mountain Moto',
+    genreId: 'racing',
+    stylePalette: ['#0b1221', '#38bdf8', '#34d399'],
+    level: 1,
+    bytecodeSrc: 'SET 1\nEND',
+    racingContract: raceForge.blueprint.racingContract
+  });
+  assert.ok(racingHtml.includes('NITRO'));
+  assert.ok(racingHtml.includes('LAP 1'));
+
+  const seededHtml = Generators.buildStandalonePlayableHtml({
+    title: 'Forest Dungeon',
+    genreId: 'platformer',
+    stylePalette: ['#0b1221', '#38bdf8', '#34d399'],
+    level: 1,
+    bytecodeSrc: 'SET 1\nEND',
+    worldVariation: forestForge.blueprint.worldVariation
+  });
+  assert.ok(seededHtml.includes('wPlats'));
+  assert.ok(seededHtml.includes('forest'));
+});
+
 
 
 

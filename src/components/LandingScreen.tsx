@@ -24,6 +24,7 @@ import { ArtStyles } from '../engine/artStyles';
 import { ENGINE_REFERENCE_PATTERNS } from '../engine/catalogs';
 import { Generators } from '../engine/generators';
 import { I18n } from '../engine/i18n';
+import { VEHICLE_CLASS_SPECS } from '../engine/racingGarage';
 import { SoundEngine } from '../engine/soundEngine';
 import {
   AiPlayMode,
@@ -283,7 +284,9 @@ export const LandingScreen: React.FC = () => {
       weather: state.weather,
       speedMul: state.speedMul,
       gravityMul: state.gravityMul,
-      enginePattern: lastForgeBundle?.enginePattern ?? selectedEngine
+      enginePattern: lastForgeBundle?.enginePattern ?? selectedEngine,
+      worldVariation: state.activeWorldVariation ?? null,
+      racingContract: state.activeRacingContract ?? null
     });
     const slug = state.gameName.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 24) || 'mungil_game';
     exportFile(`${slug}_playable.html`, html, 'text/html');
@@ -640,6 +643,18 @@ export const LandingScreen: React.FC = () => {
                       {lastForgeBundle.blueprint.budgetReport.drawCallsEst} DC &lt;= 35 ·{' '}
                       {lastForgeBundle.blueprint.budgetReport.heapMbEst} MB Heap
                     </div>
+                    {state.activeGenreId === 'racing' && state.activeRacingContract ? (
+                      <div className="tabular-nums text-[11px] font-medium" style={{ color: 'var(--me-primary)' }}>
+                        Balap: {VEHICLE_CLASS_SPECS[state.activeRacingContract.vehicleClass]?.label ?? state.activeRacingContract.vehicleClass} ·{' '}
+                        {state.activeRacingContract.route.biome.toUpperCase()} · {state.activeRacingContract.laps} Lap ·{' '}
+                        {state.activeRacingContract.aiRivals} AI · {state.activeRacingContract.camera.toUpperCase()}
+                      </div>
+                    ) : state.activeWorldVariation ? (
+                      <div className="truncate text-[11px] font-medium" style={{ color: 'var(--me-primary)' }}>
+                        Seeded World: {state.activeWorldVariation.biome} ({state.activeWorldVariation.tileSet}) ·{' '}
+                        {state.activeWorldVariation.landmarks.join(', ')}
+                      </div>
+                    ) : null}
                   </div>
                 )}
               </Card>

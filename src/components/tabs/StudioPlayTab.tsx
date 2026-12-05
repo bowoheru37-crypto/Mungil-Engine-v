@@ -1,5 +1,5 @@
-import React from 'react';
-import { Play } from 'lucide-react';
+import React, { useState } from 'react';
+import { Car, Play } from 'lucide-react';
 import { Catalogs } from '../../engine/catalogs';
 import {
   DEVICE_TIERS,
@@ -8,13 +8,24 @@ import {
   WEATHER_KINDS
 } from '../../engine/types';
 import { useEngineStore } from '../../state/useEngineStore';
+import { RacingGarageModal } from '../RacingGarageModal';
 import { ActionButton, Card, FilterChip, SwitchRow, TextField } from '../ui/Primitives';
 
 export const StudioPlayTab: React.FC = () => {
   const { state, startOrRestartLevel, setDeviceTier, updateSettings } = useEngineStore();
+  const [garageOpen, setGarageOpen] = useState(false);
 
   return (
     <div className="space-y-4 pb-8">
+      <RacingGarageModal
+        open={garageOpen}
+        onClose={() => setGarageOpen(false)}
+        onRestartRace={() => {
+          const raceTpl = Catalogs.GENRE_TEMPLATES.find((t) => t.id === 'racing') ?? null;
+          startOrRestartLevel(state.activeLevel, raceTpl);
+        }}
+      />
+
       <Card className="space-y-3">
         <h2 className="font-display text-base font-bold">Project & Chapter Selector</h2>
         <TextField
@@ -39,10 +50,16 @@ export const StudioPlayTab: React.FC = () => {
           ))}
         </div>
 
-        <ActionButton fullWidth onClick={() => startOrRestartLevel(state.activeLevel)}>
-          <Play className="h-4 w-4 fill-current" />
-          <span>Launch Chapter {state.activeLevel}</span>
-        </ActionButton>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <ActionButton fullWidth onClick={() => startOrRestartLevel(state.activeLevel)}>
+            <Play className="h-4 w-4 fill-current" />
+            <span>Launch Chapter {state.activeLevel}</span>
+          </ActionButton>
+          <ActionButton variant="tonal" fullWidth onClick={() => setGarageOpen(true)}>
+            <Car className="h-4 w-4" />
+            <span>Garasi Balap ({state.racingCareer?.credits ?? 400} CR)</span>
+          </ActionButton>
+        </div>
       </Card>
 
       <Card className="space-y-3">

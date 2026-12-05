@@ -1,13 +1,18 @@
 # Full GitHub repository inventory and integration plan
 
-Updated: 3 December 2026
+Updated: 4 December 2026
 Canonical umbrella repository: `bowoheru37-crypto/Mungil-Engine-v`.
 
-## Scope
+## Scope & Unified Branch Integrations
 
-The linked GitHub account search returned 15 repositories. This workspace now inventories all 15, with the web game prompt generator as the canonical orchestrator. The other 14 repositories are preserved as pinned Git submodules in domain-specific folders. This is an umbrella monorepo, not a claim that all independent codebases have been flattened into one build graph.
+The linked GitHub account search returned 15 repositories. All accessible public repositories and unmerged feature/fix branches were audited and selectively integrated into the canonical web engine (`Mungil-Engine-v` workspace), including:
+- `Mungil-Engine-v` (`b0d5e78` + unmerged `feature/racing-contract-phase-a-20261203`, `feature/hybrid-3d-racing-spec-20261203`, `fix/godot-48-scene-transform-integrity-20261203`, and `feature/seeded-blueprint-variation`): deterministic Hybrid 3D racing physics/track/runtime contracts + Phases B–D playable vertical slice, multi-class garage/career, and perspective `Canvas 2D Hybrid` road renderer; Godot 4.8 off-canvas/cyclic transform bounds; and RUN48 seeded `worldVariation` runtime materialization, BFS playability validator, biome shading LUTs, and standalone HTML5 export.
+- `MungilEngine` (`4c9e618` + `research/run77-npc-world-integration@29f307b` + scheduler commit `b4da011` / retreat commit `228ec27`): bounded `NpcWorldCommandQueue` (capacity `<= 128`, overflow rejection counter) and per-tick bounded NPC scheduler (`<= 64` visits) with home-anchor critical-HP retreat.
+- `Mungil-engine-prompt-` (`e681adf`): Unicode whole-word prompt palette theme resolution (`getPromptPaletteTheme`) and golden-angle harmony generator.
+- `LiteMber` (`a5270c5`): 4-bit cardinal auto-tile bitmask (`computeCardinalAutoTileMask`) for terrain/wall bevels.
+- `SectIdle` (`05dcaeb`): sky `LinearGradient` `WeakMap` cache (`getCachedSkyGradient`) and Zero-GC compact number formatter (`formatCompactScore`).
 
-Private repositories remain private and require authenticated access. The two README-only repositories are retained as legacy references, not treated as functional engines. The game generator must not load every submodule at runtime; initialize only what the selected build or development task requires.
+Private or inaccessible repositories (`pocket-app-studio`, `asset-craft-studio`, `Saung-sholawat-Abah-Dahlan-`, `pijatrefleksiza`) remain isolated without anonymous access; `asset-craft-studio` and `pijatrefleksiza` remain quarantined due to tracked root `.env` files. Legacy README-only repositories (`mobiDev`, `idleSect-Web`) are reference-only.
 
 ## Inventory
 

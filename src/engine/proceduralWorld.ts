@@ -196,3 +196,307 @@ export function promptExcludesRole(prompt: string, role: 'enemy' | 'pickup'): bo
   const after = new RegExp('\\b' + terms + '(?:\\s+[a-z-]+){0,2}\\s+(?:are|is|were|was|not|absent|disabled|excluded|tidak ada|dilarang)\\b', 'i');
   return before.test(q) || after.test(q);
 }
+
+export interface CardinalAutoTileMask {
+  mask: number;
+  topEdgeHighlight: boolean;
+  rightBorder: boolean;
+  bottomBorder: boolean;
+  leftBorder: boolean;
+}
+
+/**
+ * 4-bit cardinal auto-tile bitmask (N=1, E=2, S=4, W=8) from LiteMber AutoTileEngine
+ * for terrain bevels and low-draw-call tile borders without per-tile object churn.
+ */
+export function computeCardinalAutoTileMask(
+  tileRows: readonly string[],
+  x: number,
+  y: number,
+  solidChar = '#'
+): CardinalAutoTileMask {
+  const height = tileRows.length;
+  const row = y >= 0 && y < height ? tileRows[y] : undefined;
+  if (!row || x < 0 || x >= row.length) {
+    return { mask: 0, topEdgeHighlight: true, rightBorder: true, bottomBorder: true, leftBorder: true };
+  }
+  const isSolidAt = (tx: number, ty: number): boolean => {
+    if (ty < 0 || ty >= height) return false;
+    const r = tileRows[ty];
+    return tx >= 0 && tx < r.length && r[tx] === solidChar;
+  };
+  const north = isSolidAt(x, y - 1);
+  const east = isSolidAt(x + 1, y);
+  const south = isSolidAt(x, y + 1);
+  const west = isSolidAt(x - 1, y);
+  const mask = (north ? 1 : 0) | (east ? 2 : 0) | (south ? 4 : 0) | (west ? 8 : 0);
+  return {
+    mask,
+    topEdgeHighlight: !north,
+    rightBorder: !east,
+    bottomBorder: !south,
+    leftBorder: !west
+  };
+}
+
+export interface WorldVariationIssue {
+  code: string;
+  message: string;
+}
+
+export interface WorldVariationPlayabilityReport {
+  valid: boolean;
+  reachable: boolean;
+  spawnPos: [number, number] | null;
+  goalPos: [number, number] | null;
+  shortestPathSteps: number;
+  hazardsOnShortestPath: number;
+  issues: WorldVariationIssue[];
+}
+
+export function validateWorldVariationPlayability(
+  spec: GeneratedWorldVariationSpec
+): WorldVariationPlayabilityReport {
+  const issues: WorldVariationIssue[] = [];
+  if (!spec || !Array.isArray(spec.tileRows) || spec.tileRows.length === 0) {
+    return {
+      valid: false,
+      reachable: false,
+      spawnPos: null,
+      goalPos: null,
+      shortestPathSteps: -1,
+      hazardsOnShortestPath: 0,
+      issues: [{ code: 'EMPTY_GRID', message: 'World tileRows cannot be empty.' }]
+    };
+  }
+  const height = spec.tileRows.length;
+  const width = spec.tileRows[0].length;
+  if (height !== spec.heightTiles || width !== spec.widthTiles || width < 4 || height < 4) {
+    issues.push({ code: 'INVALID_DIMENSIONS', message: 'Grid dimensions do not match rectangular spec bounds.' });
+  }
+  const validChars = new Set(['#', '.', '~', '*', 'S', 'G']);
+  const solidSet = new Set(spec.solidTiles?.length ? spec.solidTiles : ['#']);
+  let spawnPos: [number, number] | null = null;
+  let goalPos: [number, number] | null = null;
+  let spawnCount = 0;
+  let goalCount = 0;
+
+  for (let y = 0; y < height; y++) {
+    const row = spec.tileRows[y];
+    if (typeof row !== 'string' || row.length !== width) {
+      issues.push({ code: 'NON_RECTANGULAR_ROW', message: `Row ${y} width mismatch.` });
+      continue;
+    }
+    for (let x = 0; x < width; x++) {
+      const ch = row[x];
+      if (!validChars.has(ch)) {
+        issues.push({ code: 'INVALID_TILE_CHAR', message: `Unknown tile character '${ch}' at (${x},${y}).` });
+      }
+      if (ch === 'S') {
+        spawnCount++;
+        spawnPos = [x, y];
+      } else if (ch === 'G') {
+        goalCount++;
+        goalPos = [x, y];
+      }
+    }
+  }
+
+  if (spawnCount !== 1 || !spawnPos) {
+    issues.push({ code: 'INVALID_SPAWN_COUNT', message: `Expected 1 spawn tile 'S', found ${spawnCount}.` });
+  }
+  if (goalCount !== 1 || !goalPos) {
+    issues.push({ code: 'INVALID_GOAL_COUNT', message: `Expected 1 goal tile 'G', found ${goalCount}.` });
+  }
+
+  if (!spawnPos || !goalPos || issues.some((i) => i.code === 'NON_RECTANGULAR_ROW' || i.code === 'INVALID_DIMENSIONS')) {
+    return {
+      valid: false,
+      reachable: false,
+      spawnPos,
+      goalPos,
+      shortestPathSteps: -1,
+      hazardsOnShortestPath: 0,
+      issues
+    };
+  }
+
+  // BFS from spawnPos to goalPos over 4 cardinal neighbors avoiding solid walls
+  const total = width * height;
+  const dist = new Int32Array(total).fill(-1);
+  const hazardHits = new Int32Array(total).fill(0);
+  const queue = new Int32Array(total);
+  let head = 0;
+  let tail = 0;
+  const startIdx = spawnPos[1] * width + spawnPos[0];
+  const goalIdx = goalPos[1] * width + goalPos[0];
+  dist[startIdx] = 0;
+  queue[tail++] = startIdx;
+
+  const dirs = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1]
+  ];
+
+  while (head < tail) {
+    const cur = queue[head++];
+    if (cur === goalIdx) break;
+    const cx = cur % width;
+    const cy = Math.floor(cur / width);
+    for (const [dx, dy] of dirs) {
+      const nx = cx + dx;
+      const ny = cy + dy;
+      if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+      const nIdx = ny * width + nx;
+      if (dist[nIdx] !== -1) continue;
+      const ch = spec.tileRows[ny][nx];
+      if (solidSet.has(ch)) continue;
+      dist[nIdx] = dist[cur] + 1;
+      hazardHits[nIdx] = hazardHits[cur] + (ch === '~' ? 1 : 0);
+      queue[tail++] = nIdx;
+    }
+  }
+
+  const reachable = dist[goalIdx] >= 0;
+  if (!reachable) {
+    issues.push({ code: 'UNREACHABLE_GOAL', message: 'No walkable corridor connects Spawn (S) to Goal (G).' });
+  }
+
+  return {
+    valid: issues.length === 0,
+    reachable,
+    spawnPos,
+    goalPos,
+    shortestPathSteps: dist[goalIdx],
+    hazardsOnShortestPath: reachable ? hazardHits[goalIdx] : 0,
+    issues
+  };
+}
+
+export interface WorldRuntimeLayoutResult {
+  platforms: Array<{ x: number; y: number; w: number; h: number }>;
+  hazards: Array<{ x: number; y: number; w: number; h: number }>;
+  spawnX: number;
+  spawnY: number;
+  gateX: number;
+  gateY: number;
+  shards: [number, number][];
+  coins: [number, number][];
+}
+
+/**
+ * Materializes tileRows from GeneratedWorldVariationSpec into playable platform shelves,
+ * hazards, spawn/gate positions, and collectibles while preserving open play corridors.
+ */
+export function buildRuntimeWorldLayoutFromVariation(
+  spec: GeneratedWorldVariationSpec,
+  worldWidth: number,
+  groundY: number,
+  opts?: { excludeEnemies?: boolean; excludePickups?: boolean }
+): WorldRuntimeLayoutResult {
+  const wTiles = Math.max(4, spec.widthTiles);
+  const hTiles = Math.max(4, spec.heightTiles);
+  const usableLeft = 48;
+  const usableWidth = Math.max(320, worldWidth - 96);
+  const cellW = usableWidth / wTiles;
+  const usableTop = 96;
+  const usableHeight = Math.max(140, groundY - usableTop - 28);
+  const cellH = usableHeight / Math.max(1, hTiles - 2);
+
+  const platforms: Array<{ x: number; y: number; w: number; h: number }> = [];
+  const hazards: Array<{ x: number; y: number; w: number; h: number }> = [];
+  const shards: [number, number][] = [];
+  const coins: [number, number][] = [];
+  let spawnX = 64;
+  const spawnY = groundY - 38;
+  let gateX = Math.max(240, worldWidth - 96);
+  const gateY = groundY - 56;
+
+  // Step 1: Collect merged horizontal solid shelves from interior rows (stepped for platforming)
+  for (let y = 2; y < hTiles - 2 && platforms.length < 18; y += 2) {
+    const row = spec.tileRows[y] ?? '';
+    let x = 1;
+    while (x < wTiles - 1) {
+      if (row[x] === '#') {
+        const startX = x;
+        while (x < wTiles - 1 && row[x] === '#') x++;
+        const len = x - startX;
+        if (len >= 2 || (y % 4 === 0 && startX > 2 && x < wTiles - 2)) {
+          const px = Math.round(usableLeft + startX * cellW);
+          const py = Math.round(Math.min(groundY - 46, usableTop + (y - 1) * cellH));
+          const pw = Math.max(54, Math.min(180, Math.round(len * cellW)));
+          platforms.push({ x: px, y: py, w: pw, h: 14 });
+        }
+      } else {
+        x++;
+      }
+    }
+  }
+
+  // Ensure minimum 3 traversal shelves when random layout is sparse
+  if (platforms.length < 3) {
+    for (let k = 0; k < 3; k++) {
+      const px = Math.round(160 + k * Math.max(180, usableWidth * 0.25));
+      const py = Math.round(groundY - 68 - (k % 2) * 44);
+      platforms.push({ x: px, y: py, w: 112, h: 14 });
+    }
+  }
+
+  // Step 2: Locate spawn/goal, hazards (~), and collectible anchors (*)
+  for (let y = 1; y < hTiles - 1; y++) {
+    const row = spec.tileRows[y] ?? '';
+    for (let x = 1; x < wTiles - 1; x++) {
+      const ch = row[x];
+      const wx = Math.round(usableLeft + x * cellW);
+      if (ch === 'S') {
+        spawnX = Math.max(36, Math.min(worldWidth * 0.25, wx));
+      } else if (ch === 'G') {
+        gateX = Math.max(worldWidth * 0.65, Math.min(worldWidth - 76, wx));
+      } else if (ch === '~' && hazards.length < 8 && Math.abs(wx - spawnX) > 90 && Math.abs(wx - gateX) > 90) {
+        hazards.push({
+          x: wx,
+          y: groundY - 10,
+          w: Math.max(24, Math.round(cellW * 1.4)),
+          h: 10
+        });
+      } else if (ch === '*' && !opts?.excludePickups) {
+        if (shards.length < 3 && (shards.length === 0 || Math.abs(wx - shards[shards.length - 1][0]) > 140)) {
+          shards.push([wx, Math.round(groundY - 72 - (shards.length % 2) * 38)]);
+        } else if (coins.length < 6 && (coins.length === 0 || Math.abs(wx - coins[coins.length - 1][0]) > 85)) {
+          coins.push([wx, Math.round(groundY - 38)]);
+        }
+      }
+    }
+  }
+
+  if (!opts?.excludePickups) {
+    while (shards.length < 3) {
+      const idx = shards.length;
+      shards.push([
+        Math.round(spawnX + 180 + idx * Math.max(160, (gateX - spawnX) * 0.25)),
+        Math.round(groundY - 68 - (idx % 2) * 36)
+      ]);
+    }
+    while (coins.length < 4) {
+      const idx = coins.length;
+      coins.push([
+        Math.round(spawnX + 110 + idx * 140),
+        groundY - 34
+      ]);
+    }
+  }
+
+  return {
+    platforms,
+    hazards,
+    spawnX,
+    spawnY,
+    gateX,
+    gateY,
+    shards,
+    coins
+  };
+}
+

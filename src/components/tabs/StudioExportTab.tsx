@@ -167,7 +167,9 @@ export const StudioExportTab: React.FC = () => {
               weather: state.weather,
               speedMul: state.speedMul,
               gravityMul: state.gravityMul,
-              enginePattern: lastForgeBundle?.enginePattern ?? 'godot'
+              enginePattern: lastForgeBundle?.enginePattern ?? 'godot',
+              worldVariation: state.activeWorldVariation ?? null,
+              racingContract: state.activeRacingContract ?? null
             });
             exportFile('mungil_playable_game.html', html, 'text/html');
           }}

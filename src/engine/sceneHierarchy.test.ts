@@ -74,3 +74,46 @@ test('SceneHierarchy ignores non-finite transform edits', () => {
   assert.equal(unchanged.scaleY, before.scaleY);
   assert.equal(unchanged.rotationDeg, before.rotationDeg);
 });
+
+test('SceneHierarchy preserves off-canvas child world transforms', () => {
+  const initial = SceneHierarchy.createDefaultSceneEntities();
+  const [grouped, containerId] = SceneHierarchy.groupEntitiesIntoContainer(
+    initial,
+    ['ent_luma', 'ent_enemy_1']
+  );
+  assert.ok(containerId);
+  const container = grouped.find((node) => node.id === containerId);
+  assert.ok(container);
+
+  const moved = SceneHierarchy.updateEntityTransform(grouped, containerId, {
+    newX: 350,
+    newY: container.y
+  });
+  const enemy = moved.find((node) => node.id === 'ent_enemy_1');
+  assert.ok(enemy);
+  assert.ok(enemy.x > 350);
+  assert.equal(enemy.x, 350 + enemy.localX);
+});
+
+test('SceneHierarchy terminates safely on malformed cyclic parent links', () => {
+  const entities = SceneHierarchy.createDefaultSceneEntities().map((node) => {
+    if (node.id === 'ent_bowo') return { ...node, parentId: 'ent_luma' };
+    if (node.id === 'ent_luma') return { ...node, parentId: 'ent_bowo', localRotationDeg: Number.MAX_VALUE };
+    return node;
+  });
+
+  const updated = SceneHierarchy.updateEntityTransform(entities, 'ent_bowo', {
+    newX: 120,
+    newY: 140,
+    newRotDeg: Number.MAX_VALUE
+  });
+
+  assert.equal(updated.length, entities.length);
+  for (const node of updated) {
+    assert.ok(Number.isFinite(node.x));
+    assert.ok(Number.isFinite(node.y));
+    assert.ok(Number.isFinite(node.scaleX));
+    assert.ok(Number.isFinite(node.scaleY));
+    assert.ok(Number.isFinite(node.rotationDeg));
+  }
+});

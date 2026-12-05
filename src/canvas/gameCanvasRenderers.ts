@@ -2,6 +2,8 @@ import { evaluateDiurnalClimate } from '../engine/architecture12Layers';
 import { ArtStyles } from '../engine/artStyles';
 import type { UnifiedEditorConfig } from '../engine/editorSuite';
 import { GameWorld } from '../engine/gameSimulation';
+import { computeCardinalAutoTileMask } from '../engine/proceduralWorld';
+import { drawRacingWorld } from './racingRenderer';
 import {
   ArtStyleSpec,
   CharacterAnimState,
@@ -47,6 +49,90 @@ export function shadeHexColor(hex: string, factor: number, alpha = 1): string {
   const [r, g, b] = ArtStyles.parseHexRgb(hex);
   const clamp = (v: number) => Math.round(Math.min(255, Math.max(0, v)));
   return `rgba(${clamp(r * factor)}, ${clamp(g * factor)}, ${clamp(b * factor)}, ${alpha.toFixed(3)})`;
+}
+
+export interface TileShadingLut {
+  topHighlight: string;
+  body: string;
+  shadowRim: string;
+  hazard: string;
+  skyTint: string;
+}
+
+const BIOME_SHADING_OVERRIDES: Record<string, { body: string; top: string; hazard: string; sky: string }> = {
+  forest: { body: '#274c3b', top: '#4ade80', hazard: '#be123c', sky: '#0b2219' },
+  desert: { body: '#9a5b25', top: '#fbbf24', hazard: '#dc2626', sky: '#451a03' },
+  coastal: { body: '#2b6cb0', top: '#38bdf8', hazard: '#f43f5e', sky: '#0c3554' },
+  volcanic: { body: '#3f2e3e', top: '#fb7185', hazard: '#f97316', sky: '#1e0814' },
+  swamp: { body: '#374736', top: '#84cc16', hazard: '#a855f7', sky: '#141e16' },
+  snowfield: { body: '#64748b', top: '#e0f2fe', hazard: '#0284c7', sky: '#0f2942' },
+  urban: { body: '#334155', top: '#38bdf8', hazard: '#f43f5e', sky: '#090f1d' },
+  cavern: { body: '#2c263f', top: '#a78bfa', hazard: '#ec4899', sky: '#0b0816' },
+  'haunted-sunda': { body: '#3b2f2f', top: '#34d399', hazard: '#e11d48', sky: '#0f1410' }
+};
+
+/**
+ * Precomputed tile shading lookup table inspired by SectIdle precompute-tile-shading-lookup.
+ */
+export function getBiomeTileShadingLut(
+  biome: string | undefined,
+  style: ArtStyleSpec,
+  overrides: StyleOverrides = ArtStyles.DEFAULT_STYLE_OVERRIDES
+): TileShadingLut {
+  const b = biome ? BIOME_SHADING_OVERRIDES[biome] : undefined;
+  const bodyHex = b?.body ?? style.palette[5];
+  const topHex = b?.top ?? style.palette[2];
+  return {
+    topHighlight: ArtStyles.applyStyleTint(topHex, overrides),
+    body: ArtStyles.applyStyleTint(bodyHex, overrides),
+    shadowRim: shadeHexColor(bodyHex, 0.65, 0.9),
+    hazard: b?.hazard ?? '#f43f5e',
+    skyTint: b?.sky ?? style.palette[0]
+  };
+}
+
+const COMPACT_SUFFIXES = ['', 'K', 'M', 'B', 'T', 'Qa'] as const;
+
+/**
+ * Lock-free compact number formatter inspired by SectIdle's Zero-GC NumberFormatter.
+ */
+export function formatCompactScore(value: number): string {
+  if (!Number.isFinite(value)) return '0';
+  const sign = value < 0 ? '-' : '';
+  const abs = Math.abs(Math.trunc(value));
+  if (abs < 1000) return `${sign}${abs}`;
+  if (abs < 1_000_000) {
+    const thousands = Math.floor(abs / 1000);
+    const rem = String(abs % 1000).padStart(3, '0');
+    return `${sign}${thousands},${rem}`;
+  }
+  let idx = 0;
+  let scaled = abs;
+  while (scaled >= 1000 && idx < COMPACT_SUFFIXES.length - 1) {
+    scaled /= 1000;
+    idx++;
+  }
+  return `${sign}${scaled.toFixed(1)}${COMPACT_SUFFIXES[idx]}`;
+}
+
+const skyGradientCache = new WeakMap<CanvasRenderingContext2D, { key: string; grad: CanvasGradient }>();
+
+function getCachedSkyGradient(
+  ctx: CanvasRenderingContext2D,
+  groundScreenY: number,
+  topColor: string,
+  botColor: string
+): CanvasGradient {
+  const key = `${Math.round(groundScreenY)}|${topColor}|${botColor}`;
+  const cached = skyGradientCache.get(ctx);
+  if (cached && cached.key === key) {
+    return cached.grad;
+  }
+  const grad = ctx.createLinearGradient(0, 0, 0, groundScreenY);
+  grad.addColorStop(0, topColor);
+  grad.addColorStop(1, botColor);
+  skyGradientCache.set(ctx, { key, grad });
+  return grad;
 }
 
 export const GameCanvasRenderers = {
@@ -364,6 +450,11 @@ export const GameCanvasRenderers = {
     perspective: PerspectiveConnectorId = '2_5d_parallax',
     editorConfig?: UnifiedEditorConfig
   ): void {
+    if (world.racingRuntime) {
+      const tier = overrides.scanline ? 'eco' : editorConfig?.screen.showMinimap === false ? 'eco' : 'mid';
+      drawRacingWorld(ctx, w, h, world, style, weather, overrides, tier);
+      return;
+    }
     const isPortrait = h > w * 1.1;
     const camZoom = editorConfig?.camera.zoom ?? 1;
     const baseScale = isPortrait
@@ -392,12 +483,18 @@ export const GameCanvasRenderers = {
       ctx.translate(shakeX, shakeY);
     }
 
-    const skyTopHex = world.level === 3 ? '#090414' : world.level === 2 ? '#0c192c' : style.palette[0];
+    const biomeLut = world.worldVariation
+      ? getBiomeTileShadingLut(world.worldVariation.biome, style, overrides)
+      : null;
+
+    const skyTopHex = world.level === 3 ? '#090414' : world.level === 2 ? '#0c192c' : biomeLut?.skyTint ?? style.palette[0];
     const skyBotHex = world.level === 3 ? '#1e1038' : world.level === 2 ? '#1b365d' : style.palette[5];
-    const grad = ctx.createLinearGradient(0, 0, 0, groundScreenY);
-    grad.addColorStop(0, ArtStyles.applyStyleTint(skyTopHex, overrides));
-    grad.addColorStop(1, ArtStyles.applyStyleTint(skyBotHex, overrides));
-    ctx.fillStyle = grad;
+    ctx.fillStyle = getCachedSkyGradient(
+      ctx,
+      groundScreenY,
+      ArtStyles.applyStyleTint(skyTopHex, overrides),
+      ArtStyles.applyStyleTint(skyBotHex, overrides)
+    );
     ctx.fillRect(0, 0, w, groundScreenY);
 
     // Subtle parallax sky stars & distant ridge silhouettes (zero-GC batch)
@@ -431,8 +528,12 @@ export const GameCanvasRenderers = {
     ctx.fillStyle = shadeHexColor(diurnal.bounceTintHex, 1, 0.08);
     ctx.fillRect(0, groundScreenY - 14, w, 14);
 
-    // Ground, subterranean strata & decorative trees
+    // Ground, subterranean strata & decorative trees / biome landmarks
     this.drawGroundTile(ctx, 0, groundScreenY, w, h - groundScreenY, style, world.level, overrides);
+    if (biomeLut) {
+      ctx.fillStyle = biomeLut.topHighlight;
+      ctx.fillRect(0, groundScreenY, w, 5);
+    }
     ctx.fillStyle = 'rgba(255, 255, 255, 0.035)';
     for (let syBand = groundScreenY + 28; syBand < h; syBand += 42) {
       ctx.fillRect(0, syBand, w, 2);
@@ -442,21 +543,64 @@ export const GameCanvasRenderers = {
     const shimmerX = ((180 - camX * 0.7) * scale) % (w + 120);
     ctx.fillRect(shimmerX < -80 ? shimmerX + w : shimmerX, groundScreenY + 8, 92 * scale, 4);
 
+    if (world.worldVariation?.landmarks?.length) {
+      world.worldVariation.landmarks.slice(0, 3).forEach((lm, idx) => {
+        const lx = sx(220 + idx * 340);
+        if (lx < -80 || lx > w + 80) return;
+        ctx.fillStyle = biomeLut?.shadowRim ?? 'rgba(15, 23, 42, 0.55)';
+        ctx.fillRect(lx - 18 * scale, groundScreenY - 64 * scale, 36 * scale, 64 * scale);
+        ctx.fillStyle = biomeLut?.topHighlight ?? style.palette[1];
+        ctx.fillRect(lx - 22 * scale, groundScreenY - 70 * scale, 44 * scale, 8 * scale);
+        ctx.font = 'bold 9px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(lm.replace(/-/g, ' ').slice(0, 22), lx, groundScreenY - 76 * scale);
+      });
+    }
+
     this.drawTreeAsset(ctx, sx(120), groundScreenY, scale * 0.9, style, overrides);
     this.drawTreeAsset(ctx, sx(520), groundScreenY, scale * 1.05, style, overrides);
 
-    // Platforms (level + painted map editor tiles)
-    ctx.fillStyle = ArtStyles.applyStyleTint(style.palette[2], overrides);
+    // Platforms (level + painted map editor tiles, shaded via precomputed biome LUT & cardinal auto-tile edge)
     const drawPlats =
       world.customPlatforms.length > 0 ? [...world.def.platforms, ...world.customPlatforms] : world.def.platforms;
-    for (const plat of drawPlats) {
+    const sampleRows = world.worldVariation?.tileRows;
+    for (let pIdx = 0; pIdx < drawPlats.length; pIdx++) {
+      const plat = drawPlats[pIdx];
       const px = sx(plat.x);
       const py = sy(plat.y);
       const pw = plat.w * scale;
       const ph = plat.h * scale;
       if (px + pw < -32 || px > w + 32) continue;
+      ctx.fillStyle = biomeLut ? biomeLut.body : ArtStyles.applyStyleTint(style.palette[2], overrides);
       roundRectPath(ctx, px, py, pw, ph, 4);
       ctx.fill();
+      const mask = sampleRows
+        ? computeCardinalAutoTileMask(sampleRows, (pIdx * 3 + 2) % (sampleRows[0]?.length || 8), Math.min(sampleRows.length - 1, 4))
+        : null;
+      if (biomeLut || mask?.topEdgeHighlight) {
+        ctx.fillStyle = biomeLut ? biomeLut.topHighlight : ArtStyles.applyStyleTint(style.palette[1], overrides);
+        ctx.fillRect(px + 2, py, Math.max(4, pw - 4), 4);
+      }
+    }
+
+    // World Variation Hazards (~ tiles)
+    if (world.hazards.length > 0) {
+      ctx.fillStyle = biomeLut?.hazard ?? '#f43f5e';
+      for (const hz of world.hazards) {
+        const hx = sx(hz.x);
+        const hy = sy(hz.y);
+        const hw = hz.w * scale;
+        const hh = hz.h * scale;
+        if (hx + hw < -16 || hx > w + 16) continue;
+        ctx.beginPath();
+        ctx.moveTo(hx, hy + hh);
+        ctx.lineTo(hx + hw * 0.25, hy);
+        ctx.lineTo(hx + hw * 0.5, hy + hh);
+        ctx.lineTo(hx + hw * 0.75, hy);
+        ctx.lineTo(hx + hw, hy + hh);
+        ctx.closePath();
+        ctx.fill();
+      }
     }
 
     // Obstacles (Top-Down)

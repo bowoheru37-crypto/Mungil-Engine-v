@@ -1,6 +1,8 @@
 import { ArtStyles } from './artStyles';
 import { BytecodeVm } from './bytecodeVm';
 import { simKindForGenre } from './gameSimulationData';
+import { buildRuntimeWorldLayoutFromVariation } from './proceduralWorld';
+import { type RacingContract } from './racingContracts';
 import {
   AiPlayMode,
   ArtStyleId,
@@ -19,6 +21,7 @@ import {
   GeneratedStateMachineSpec,
   GeneratedTerrainSpec,
   GeneratedTrackSpec,
+  GeneratedWorldVariationSpec,
   PhysicsMode,
   RenderMode,
   ShareableGamePayload,
@@ -31,6 +34,69 @@ function hashString(str: string): number {
     h = (Math.imul(31, h) + str.charCodeAt(i)) | 0;
   }
   return h;
+}
+
+function hslToHex(hDeg: number, sPct: number, lPct: number): string {
+  const h = (((hDeg % 360) + 360) % 360) / 360;
+  const s = Math.max(0, Math.min(1, sPct / 100));
+  const l = Math.max(0, Math.min(1, lPct / 100));
+  const toByteHex = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255))).toString(16).padStart(2, '0');
+  if (s === 0) {
+    const gray = toByteHex(l);
+    return `#${gray}${gray}${gray}`;
+  }
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  const hue2rgb = (t: number) => {
+    let tt = t;
+    if (tt < 0) tt += 1;
+    if (tt > 1) tt -= 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+  return `#${toByteHex(hue2rgb(h + 1 / 3))}${toByteHex(hue2rgb(h))}${toByteHex(hue2rgb(h - 1 / 3))}`;
+}
+
+/**
+ * Resolve palette themes from complete words/phrases only.
+ * Avoids substring collisions such as "es" inside "heroes" or "api" inside "rapid".
+ */
+export function getPromptPaletteTheme(prompt: string): 'fire' | 'ice' | 'forest' | 'void' | null {
+  const text = prompt.toLowerCase();
+  if (/(^|[^\p{L}\p{N}_])(?:fire|api|crimson)(?=$|[^\p{L}\p{N}_])/u.test(text)) return 'fire';
+  if (/(^|[^\p{L}\p{N}_])(?:ice|frost|salju)(?=$|[^\p{L}\p{N}_])/u.test(text)) return 'ice';
+  if (/(^|[^\p{L}\p{N}_])(?:forest|hutan|emerald)(?=$|[^\p{L}\p{N}_])/u.test(text)) return 'forest';
+  if (/(^|[^\p{L}\p{N}_])(?:void|shadow|obsidian)(?=$|[^\p{L}\p{N}_])/u.test(text)) return 'void';
+  return null;
+}
+
+export function generatePaletteHarmonyFromPrompt(
+  seed: number,
+  prompt: string,
+  styleId: ArtStyleId = 'pixel'
+): { theme: ReturnType<typeof getPromptPaletteTheme>; scheme: string; primary: string; cloak: string; accent: string } {
+  const rng = BytecodeVm.createSeedRng((seed ^ hashString(prompt)) >>> 0 || 1);
+  const schemes = ['complementary', 'split_comp', 'triadic', 'tetradic', 'analogous'] as const;
+  const scheme = schemes[Math.floor(rng() * schemes.length)] ?? 'complementary';
+  const theme = getPromptPaletteTheme(prompt);
+  let baseHue = (seed * 137.507764 + rng() * 54) % 360;
+  if (theme === 'fire') baseHue = (6 + rng() * 26) % 360;
+  else if (theme === 'ice') baseHue = 195 + rng() * 32;
+  else if (theme === 'forest') baseHue = 128 + rng() * 36;
+  else if (theme === 'void') baseHue = 264 + rng() * 34;
+
+  const sat = styleId === 'cyberpunk' ? 92 : styleId === 'watercolor' ? 68 : 80;
+  const off1 = scheme === 'complementary' ? 180 : scheme === 'split_comp' ? 150 : scheme === 'triadic' ? 120 : scheme === 'tetradic' ? 90 : 32;
+  const off2 = scheme === 'complementary' ? 200 : scheme === 'split_comp' ? 210 : scheme === 'triadic' ? 240 : scheme === 'tetradic' ? 180 : -32;
+  return {
+    theme,
+    scheme,
+    primary: hslToHex(baseHue, sat, 49),
+    cloak: hslToHex(baseHue + off2, Math.max(45, sat - 10), 44),
+    accent: hslToHex(baseHue + off1, Math.min(98, sat + 10), 60)
+  };
 }
 
 const VALID_STYLES: ArtStyleId[] = [
@@ -506,7 +572,7 @@ export const Generators = {
     const genreId =
       q.includes('space') || q.includes('shooter')
         ? 'shooter'
-        : q.includes('race') || q.includes('mode-7') || q.includes('turbo')
+        : q.includes('race') || q.includes('racing') || q.includes('racer') || q.includes('balap') || q.includes('kart') || q.includes('mode-7') || q.includes('turbo')
           ? 'racing'
           : q.includes('iso') || q.includes('rpg')
             ? 'rpg'
@@ -629,6 +695,8 @@ export const Generators = {
     speedMul?: number;
     gravityMul?: number;
     enginePattern?: EnginePatternId;
+    worldVariation?: GeneratedWorldVariationSpec | null;
+    racingContract?: RacingContract | null;
   }): string {
     const escapeHtmlAttr = (str: string): string =>
       str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -641,6 +709,13 @@ export const Generators = {
 
     const safeTitle = escapeHtmlAttr(opts.title);
     const safeGenre = escapeHtmlAttr(opts.genreId);
+    const isRacingExport = opts.genreId === 'racing' || Boolean(opts.racingContract);
+    const seededLayout = opts.worldVariation
+      ? buildRuntimeWorldLayoutFromVariation(opts.worldVariation, 560, 290, {
+          excludePickups: opts.worldVariation.tileRows.join('').indexOf('*') < 0 && opts.worldVariation.landmarks.length === 0
+        })
+      : null;
+
     const payload = escapeInlineJson({
       title: opts.title,
       genreId: opts.genreId,
@@ -650,8 +725,112 @@ export const Generators = {
       weather: opts.weather ?? 'Cerah',
       speedMul: opts.speedMul ?? 1,
       gravityMul: opts.gravityMul ?? 1,
-      enginePattern: opts.enginePattern ?? 'godot'
+      enginePattern: opts.enginePattern ?? 'godot',
+      racing: isRacingExport
+        ? {
+            biome: opts.racingContract?.route.biome ?? 'circuit',
+            laps: opts.racingContract?.laps ?? 2,
+            lengthM: opts.racingContract?.route.lengthM ?? 1200,
+            vehicleClass: opts.racingContract?.vehicleClass ?? 'car',
+            aiRivals: opts.racingContract?.aiRivals ?? 2
+          }
+        : null,
+      world: seededLayout
+        ? {
+            biome: opts.worldVariation!.biome,
+            tileSet: opts.worldVariation!.tileSet,
+            platforms: seededLayout.platforms.slice(0, 12),
+            hazards: seededLayout.hazards.slice(0, 8),
+            shards: seededLayout.shards.slice(0, 4)
+          }
+        : null
     });
+
+    if (isRacingExport) {
+      return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>${safeTitle} — Playable HTML5 Racing Export</title>
+<meta name="description" content="Standalone playable hybrid racing game (${safeGenre}) exported from Mungil Engine V7.">
+<meta property="og:title" content="${safeTitle}">
+<meta property="og:description" content="Play ${safeTitle} racing offline in any mobile or desktop browser.">
+<style>
+  *{box-sizing:border-box;margin:0;padding:0;user-select:none}
+  body{background:#0b1221;color:#f8fafc;font-family:system-ui,sans-serif;display:flex;flex-direction:column;height:100dvh;overflow:hidden}
+  header{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;background:#111b2e;border-bottom:1px solid #273959;font-size:13px;font-weight:700}
+  canvas{flex:1;width:100%;display:block;touch-action:none}
+  .controls{position:fixed;bottom:14px;inset-x:14px;display:flex;justify-content:space-between;pointer-events:none}
+  .pad{display:flex;gap:8px;pointer-events:auto}
+  button{min-width:54px;min-height:54px;border-radius:999px;border:1px solid #38bdf8;background:#111b2ee6;color:#f8fafc;font-weight:800;font-size:12px}
+</style>
+</head>
+<body>
+<header><span id="ttl">${safeTitle}</span><span id="hud">LAP 1 · 0 KM/H · POS 1</span></header>
+<canvas id="c"></canvas>
+<div class="controls">
+  <div class="pad"><button id="bl">◀</button><button id="br">▶</button></div>
+  <div class="pad"><button id="bb">REM</button><button id="bn">NITRO</button><button id="bg">GAS</button></div>
+</div>
+<script>
+const CFG=${payload};
+const c=document.getElementById('c'),ctx=c.getContext('2d'),hud=document.getElementById('hud');
+const rc=CFG.racing||{biome:'circuit',laps:2,lengthM:1200,vehicleClass:'car',aiRivals:2};
+const k={l:0,r:0,g:0,b:0,n:0};
+const clr=()=>{k.l=k.r=k.g=k.b=k.n=0};
+const bind=(id,prop)=>{const el=document.getElementById(id);el.onpointerdown=e=>{e.preventDefault();el.setPointerCapture&&el.setPointerCapture(e.pointerId);k[prop]=1};el.onpointerup=()=>k[prop]=0;el.onpointercancel=()=>k[prop]=0;el.onlostpointercapture=()=>k[prop]=0};
+bind('bl','l');bind('br','r');bind('bg','g');bind('bb','b');bind('bn','n');
+window.onblur=clr;
+window.onkeydown=e=>{if(e.code==='ArrowLeft'||e.code==='KeyA')k.l=1;if(e.code==='ArrowRight'||e.code==='KeyD')k.r=1;if(e.code==='ArrowUp'||e.code==='KeyW')k.g=1;if(e.code==='ArrowDown'||e.code==='KeyS'||e.code==='Space')k.b=1;if(e.code==='ShiftLeft'||e.code==='ShiftRight'||e.code==='KeyK')k.n=1};
+window.onkeyup=e=>{if(e.code==='ArrowLeft'||e.code==='KeyA')k.l=0;if(e.code==='ArrowRight'||e.code==='KeyD')k.r=0;if(e.code==='ArrowUp'||e.code==='KeyW')k.g=0;if(e.code==='ArrowDown'||e.code==='KeyS'||e.code==='Space')k.b=0;if(e.code==='ShiftLeft'||e.code==='ShiftRight'||e.code==='KeyK')k.n=0};
+let spd=0,lat=0,dist=0,lap=1,nitro=100,done=false,t=0;
+const rivals=Array.from({length:Math.max(1,rc.aiRivals||2)},(_,i)=>({d:18+i*14,x:(i%2?0.36:-0.36),v:32+i*4}));
+let last=performance.now();
+function loop(now){
+  const dt=Math.min(0.05,(now-last)/1000);last=now;
+  const w=c.clientWidth||540,h=c.clientHeight||340;
+  if(c.width!==w||c.height!==h){c.width=w;c.height=h}
+  if(!done){
+    t+=dt;
+    const boost=k.n&&nitro>3&&k.g;
+    if(boost)nitro=Math.max(0,nitro-30*dt);else nitro=Math.min(100,nitro+10*dt);
+    const maxV=(boost?74:62)*(CFG.speedMul||1);
+    if(k.g)spd=Math.min(maxV,spd+(boost?22:15)*dt);
+    else if(k.b)spd=Math.max(0,spd-28*dt);
+    else spd=Math.max(0,spd-7*dt);
+    const st=(k.r?1:0)-(k.l?1:0);
+    lat=Math.max(-1.25,Math.min(1.25,lat+st*(spd>2?1.6:0.6)*dt));
+    if(Math.abs(lat)>1.0)spd*=0.985;
+    dist+=spd*dt;
+    if(dist>=rc.lengthM){dist-=rc.lengthM;lap++;if(lap>rc.laps){done=true;lap=rc.laps}}
+    rivals.forEach(rv=>{rv.d+=rv.v*dt});
+  }
+  const totPlayer=(lap-1)*rc.lengthM+dist;
+  let pos=1;rivals.forEach(rv=>{if(rv.d>totPlayer)pos++});
+  const hy=Math.round(h*0.44);
+  ctx.fillStyle=rc.biome==='desert'?'#451a03':rc.biome==='mountain'?'#0f172a':'#0b1221';
+  ctx.fillRect(0,0,w,hy);
+  ctx.fillStyle=rc.biome==='desert'?'#b45309':rc.biome==='forest'?'#14532d':'#1e293b';
+  ctx.fillRect(0,hy,w,h-hy);
+  for(let i=0;i<26;i++){
+    const f0=i/26,f1=(i+1)/26,y0=hy+(h-hy)*(f0*f0),y1=hy+(h-hy)*(f1*f1);
+    const rw0=26+(w*0.44)*f0,rw1=26+(w*0.44)*f1,cx0=w*0.5-lat*110*f0,cx1=w*0.5-lat*110*f1;
+    const alt=Math.floor((dist*0.18)+i)%2===0;
+    ctx.fillStyle=alt?'#334155':'#1e293b';
+    ctx.beginPath();ctx.moveTo(cx0-rw0,y0);ctx.lineTo(cx0+rw0,y0);ctx.lineTo(cx1+rw1,y1);ctx.lineTo(cx1-rw1,y1);ctx.closePath();ctx.fill();
+    if(alt){ctx.fillStyle='#f8fafc';ctx.fillRect(cx0-2,y0,4,Math.max(2,y1-y0))}
+  }
+  ctx.fillStyle='#38bdf8';ctx.fillRect(w*0.5-24,h-86,48,26);
+  ctx.fillStyle='#0284c7';ctx.fillRect(w*0.5-16,h-98,32,14);
+  hud.textContent=done?('FINISH P'+pos+' · '+t.toFixed(1)+'s'):('LAP '+lap+'/'+rc.laps+' · '+Math.round(spd*3.6)+' KM/H · POS P'+pos+' · NITRO '+Math.round(nitro)+'%');
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>`;
+    }
 
     return `<!doctype html>
 <html lang="en">
@@ -685,11 +864,15 @@ const c=document.getElementById('c'),ctx=c.getContext('2d'),hud=document.getElem
 const pal=CFG.palette.length?CFG.palette:['#0b1221','#38bdf8','#34d399','#fbbf24','#f43f5e'];
 const p={x:60,y:240,vx:0,vy:0,w:24,h:32,g:false,atk:0,f:1};
 const keys={l:0,r:0,j:0,a:0};
-const shards=[{x:170,y:200,ok:0},{x:310,y:165,ok:0},{x:440,y:215,ok:0}];
+const wPlats=CFG.world&&CFG.world.platforms&&CFG.world.platforms.length?CFG.world.platforms:[];
+const wHazards=CFG.world&&CFG.world.hazards?CFG.world.hazards:[];
+const shards=CFG.world&&CFG.world.shards&&CFG.world.shards.length?CFG.world.shards.map(s=>({x:s.x,y:s.y,ok:0})):[{x:170,y:200,ok:0},{x:310,y:165,ok:0},{x:440,y:215,ok:0}];
 const mob={x:260,y:260,vx:52,hp:3};
 let score=0,won=false;
-const bind=(id,k)=>{const el=document.getElementById(id);el.onpointerdown=e=>{e.preventDefault();keys[k]=1};el.onpointerup=()=>keys[k]=0;el.onpointercancel=()=>keys[k]=0};
+const clr=()=>{keys.l=keys.r=keys.j=keys.a=0};
+const bind=(id,k)=>{const el=document.getElementById(id);el.onpointerdown=e=>{e.preventDefault();keys[k]=1};el.onpointerup=()=>keys[k]=0;el.onpointercancel=()=>keys[k]=0;el.onlostpointercapture=()=>keys[k]=0};
 bind('bl','l');bind('br','r');bind('bj','j');bind('ba','a');
+window.onblur=clr;
 window.onkeydown=e=>{if(e.code==='ArrowLeft'||e.code==='KeyA')keys.l=1;if(e.code==='ArrowRight'||e.code==='KeyD')keys.r=1;if(e.code==='Space'||e.code==='ArrowUp'||e.code==='KeyW')keys.j=1;if(e.code==='KeyJ'||e.code==='KeyZ')keys.a=1};
 window.onkeyup=e=>{if(e.code==='ArrowLeft'||e.code==='KeyA')keys.l=0;if(e.code==='ArrowRight'||e.code==='KeyD')keys.r=0;if(e.code==='Space'||e.code==='ArrowUp'||e.code==='KeyW')keys.j=0;if(e.code==='KeyJ'||e.code==='KeyZ')keys.a=0};
 let last=performance.now();
@@ -707,18 +890,22 @@ function loop(now){
     p.atk=Math.max(0,p.atk-dt);
     p.x=Math.max(12,Math.min(w-36,p.x+p.vx*dt));
     p.y+=p.vy*dt;
+    p.g=false;
+    wPlats.forEach(pl=>{if(p.vy>=0&&p.x+p.w>pl.x&&p.x<pl.x+pl.w&&p.y+p.h>=pl.y&&p.y+p.h<=pl.y+18){p.y=pl.y-p.h;p.vy=0;p.g=true}});
     if(p.y+p.h>=ground){p.y=ground-p.h;p.vy=0;p.g=true}
     if(mob.hp>0){mob.x+=mob.vx*dt;if(mob.x<120||mob.x>w-80)mob.vx*=-1}
     let got=0;
-    shards.forEach(s=>{if(!s.ok&&Math.hypot(p.x-s.x,p.y-(ground-60))<34){s.ok=1;score+=100}if(s.ok)got++});
+    shards.forEach(s=>{if(!s.ok&&Math.hypot(p.x-s.x,p.y-(s.y||ground-60))<34){s.ok=1;score+=100}if(s.ok)got++});
     if(got===shards.length&&p.x>w-90){won=true;score+=300}
-    hud.textContent=won?'VICTORY · Score '+score:'Shards '+got+'/3 · Score '+score;
+    hud.textContent=won?'VICTORY · Score '+score:'Shards '+got+'/'+shards.length+' · Score '+score;
   }
   ctx.fillStyle=pal[0]||'#0b1221';ctx.fillRect(0,0,w,h);
   if(CFG.weather==='Hujan'){ctx.fillStyle='rgba(56,189,248,0.35)';for(let i=0;i<18;i++){ctx.fillRect((i*47+(now*0.2))%w,(i*31+(now*0.45))%ground,2,10)}}
+  wPlats.forEach(pl=>{ctx.fillStyle=pal[2]||'#34d399';ctx.fillRect(pl.x,Math.min(ground-16,pl.y),pl.w,10)});
+  wHazards.forEach(hz=>{ctx.fillStyle='#f43f5e';ctx.fillRect(hz.x,ground-10,hz.w,10)});
   ctx.fillStyle=pal[2]||'#34d399';ctx.fillRect(0,ground,w,56);
   ctx.fillStyle='#fbbf24';ctx.fillRect(w-56,ground-64,34,64);
-  shards.forEach(s=>{if(!s.ok){ctx.fillStyle=pal[1]||'#38bdf8';ctx.beginPath();ctx.arc(s.x,ground-54,9,0,7);ctx.fill()}});
+  shards.forEach(s=>{if(!s.ok){ctx.fillStyle=pal[1]||'#38bdf8';ctx.beginPath();ctx.arc(s.x,Math.min(ground-28,s.y||ground-54),9,0,7);ctx.fill()}});
   if(mob.hp>0){ctx.fillStyle=pal[4]||'#f43f5e';ctx.fillRect(mob.x,ground-28,26,28)}
   ctx.fillStyle=p.atk>0?'#fde047':(pal[1]||'#38bdf8');ctx.fillRect(p.x,p.y,p.w,p.h);
   requestAnimationFrame(loop);

@@ -1,5 +1,18 @@
 import type { UnifiedEditorConfig } from './editorSuite';
 import {
+  buildRuntimeWorldLayoutFromVariation,
+  type GeneratedWorldVariationSpec
+} from './proceduralWorld';
+import { createRacingContract, type RacingContract } from './racingContracts';
+import { computeGarageTuning, type RacingGarageLoadout } from './racingGarage';
+import type { RacingVehicleInput, RacingVehicleTuning } from './racingPhysics';
+import {
+  createRacingRuntime as createRacingRuntimeState,
+  resetRacingRuntime as resetRacingRuntimeState,
+  tickRacingRuntime,
+  type RacingRuntime
+} from './racingRuntime';
+import {
   createSimPlayer,
   FloaterPool,
   LEVEL_DEFINITIONS,
@@ -46,12 +59,25 @@ export interface AiCompanionState {
   lastActionText: string;
 }
 
+export interface GameWorldCreateOptions {
+  worldVariation?: GeneratedWorldVariationSpec | null;
+  racingContract?: RacingContract | null;
+  racingTuning?: RacingVehicleTuning | null;
+  racingLoadout?: RacingGarageLoadout | null;
+  excludeEnemies?: boolean;
+  excludePickups?: boolean;
+}
+
 export class GameWorld {
   readonly level: number;
   readonly def: LevelDefinition;
   readonly genreId: string;
   readonly simKind: GenreSimulationKind;
   readonly customCharacter: GeneratedCharacterSpec | null;
+  readonly worldVariation: GeneratedWorldVariationSpec | null;
+  readonly racingRuntime: RacingRuntime | null;
+  racingLoadout: RacingGarageLoadout | null;
+  readonly hazards: SimRect[];
   readonly player: SimPlayer;
   readonly enemies: SimEnemy[];
   readonly shards: SimPickup[];
@@ -105,33 +131,105 @@ export class GameWorld {
 
   constructor(
     level: number,
-    def: LevelDefinition,
+    baseDef: LevelDefinition,
     genreId: string,
     simKind: GenreSimulationKind,
     customCharacter: GeneratedCharacterSpec | null = null,
-    editorConfig?: UnifiedEditorConfig
+    editorConfig?: UnifiedEditorConfig,
+    options?: GameWorldCreateOptions
   ) {
     this.level = level;
-    this.def = def;
     this.genreId = genreId;
     this.simKind = simKind;
     this.customCharacter = customCharacter;
+    this.worldVariation = options?.worldVariation ?? null;
+    this.racingLoadout = options?.racingLoadout ?? null;
+
+    let resolvedDef: LevelDefinition = baseDef;
+    let builtHazards: SimRect[] = [];
+    if (this.worldVariation && genreId !== 'racing') {
+      const layout = buildRuntimeWorldLayoutFromVariation(
+        this.worldVariation,
+        baseDef.worldWidth,
+        baseDef.groundY,
+        {
+          excludeEnemies: options?.excludeEnemies,
+          excludePickups: options?.excludePickups
+        }
+      );
+      builtHazards = layout.hazards;
+      const filteredEnemies = options?.excludeEnemies ? [] : baseDef.enemies;
+      resolvedDef = {
+        ...baseDef,
+        name: `${baseDef.name} · ${this.worldVariation.biome.toUpperCase()}`,
+        playerSpawnX: layout.spawnX,
+        playerSpawnY: layout.spawnY,
+        gate: { x: layout.gateX, y: layout.gateY, w: baseDef.gate.w, h: baseDef.gate.h },
+        platforms: layout.platforms,
+        shards: layout.shards,
+        coins: layout.coins,
+        requiredShards: options?.excludePickups ? 0 : Math.min(baseDef.requiredShards, layout.shards.length),
+        hasBoss: options?.excludeEnemies ? false : baseDef.hasBoss,
+        enemies: filteredEnemies
+      };
+    } else if (options?.excludeEnemies || options?.excludePickups) {
+      resolvedDef = {
+        ...baseDef,
+        shards: options?.excludePickups ? [] : baseDef.shards,
+        coins: options?.excludePickups ? [] : baseDef.coins,
+        requiredShards: options?.excludePickups ? 0 : baseDef.requiredShards,
+        hasBoss: options?.excludeEnemies ? false : baseDef.hasBoss,
+        enemies: options?.excludeEnemies ? [] : baseDef.enemies
+      };
+    }
+
+    this.def = resolvedDef;
+    this.hazards = builtHazards;
+
+    if (genreId === 'racing') {
+      const baseContract = options?.racingContract ?? createRacingContract(101 * level, {
+        vehicleClass: options?.racingLoadout?.vehicleClass ?? 'car',
+        handling: options?.racingLoadout?.handling ?? 'arcade',
+        event: options?.racingLoadout?.event ?? 'circuit',
+        camera: options?.racingLoadout?.camera ?? 'chase'
+      });
+      const resolvedContract: RacingContract = options?.racingLoadout
+        ? {
+            ...baseContract,
+            vehicleClass: options.racingContract ? baseContract.vehicleClass : options.racingLoadout.vehicleClass,
+            handling: options.racingContract ? baseContract.handling : options.racingLoadout.handling,
+            event: options.racingContract ? baseContract.event : options.racingLoadout.event,
+            camera: options.racingLoadout.camera ?? baseContract.camera
+          }
+        : baseContract;
+      const tuning =
+        options?.racingTuning ??
+        (options?.racingLoadout ? computeGarageTuning(options.racingLoadout).afterTuning : undefined);
+      this.racingRuntime = createRacingRuntimeState(resolvedContract, {
+        tuning,
+        camera: options?.racingLoadout?.camera ?? resolvedContract.camera
+      });
+      this.speedKmh = 0;
+    } else {
+      this.racingRuntime = null;
+    }
+
     const bonusHp = customCharacter?.hpBonus ?? 0;
     this.player = createSimPlayer(
-      def.playerSpawnX,
-      def.playerSpawnY,
+      resolvedDef.playerSpawnX,
+      resolvedDef.playerSpawnY,
       simKind === 'SHOOTER' ? 16 : 26,
       simKind === 'SHOOTER' ? 16 : 36,
       100 + bonusHp
     );
     if (editorConfig?.map.customSolidEnabled) {
-      const colW = Math.round(def.worldWidth / 12);
+      const colW = Math.round(resolvedDef.worldWidth / 12);
       for (let r = 1; r <= 6; r++) {
         for (let c = 0; c < 12; c++) {
           if (editorConfig.map.cells[r * 12 + c] === 2) {
             this.customPlatforms.push({
               x: c * colW + 4,
-              y: Math.min(def.groundY - 26, 92 + r * 36),
+              y: Math.min(resolvedDef.groundY - 26, 92 + r * 36),
               w: Math.max(48, colW - 8),
               h: 14
             });
@@ -139,7 +237,7 @@ export class GameWorld {
         }
       }
     }
-    this.enemies = def.enemies.map((e, idx) => ({
+    this.enemies = resolvedDef.enemies.map((e, idx) => ({
       id: idx,
       archetype: e.archetype,
       x: e.x,
@@ -159,9 +257,9 @@ export class GameWorld {
       bossPhase: 1,
       koProgress: 0
     }));
-    this.shards = def.shards.map(([x, y], id) => ({ id, x, y, collected: false }));
-    this.coins = def.coins.map(([x, y], id) => ({ id, x, y, collected: false }));
-    this.switches = def.switches.map(([x, y], id) => ({ id, x, y, active: false }));
+    this.shards = resolvedDef.shards.map(([x, y], id) => ({ id, x, y, collected: false }));
+    this.coins = resolvedDef.coins.map(([x, y], id) => ({ id, x, y, collected: false }));
+    this.switches = resolvedDef.switches.map(([x, y], id) => ({ id, x, y, active: false }));
     this.obstacles =
       simKind === 'TOPDOWN'
         ? [
@@ -183,21 +281,21 @@ export class GameWorld {
         : [];
     this.companion = {
       active: false,
-      x: def.playerSpawnX - 28,
-      y: def.playerSpawnY - 26,
+      x: resolvedDef.playerSpawnX - 28,
+      y: resolvedDef.playerSpawnY - 26,
       healCooldown: 4,
       thinkTimer: 0,
       lastActionText: 'Standby'
     };
     this.doubleJumpsLeft = genreId === 'metroidvania' || editorConfig?.moves.doubleJumpEnabled ? 1 : 0;
     if (simKind === 'PONG') {
-      this.p2Player = createSimPlayer(def.worldWidth - 64, 150, 14, 72, 100);
+      this.p2Player = createSimPlayer(resolvedDef.worldWidth - 64, 150, 14, 72, 100);
       this.player.x = 50;
       this.player.y = 150;
       this.player.w = 14;
       this.player.h = 72;
       this.pongBall = {
-        x: Math.min(480, def.worldWidth * 0.5),
+        x: Math.min(480, resolvedDef.worldWidth * 0.5),
         y: 185,
         vx: 220,
         vy: 145,
@@ -207,7 +305,7 @@ export class GameWorld {
       };
       this.local2pActive = true;
     } else if (genreId === 'fighting') {
-      this.p2Player = createSimPlayer(360, def.playerSpawnY, 26, 36, 100);
+      this.p2Player = createSimPlayer(360, resolvedDef.playerSpawnY, 26, 36, 100);
       this.p2Player.facing = -1;
     }
     syncWorldLights(this);
@@ -307,16 +405,29 @@ function damagePlayer(world: GameWorld, dmg: number, events: SimEvent[]): void {
 }
 
 export const GameSimulation = {
+  createRacingRuntime(contract: RacingContract): RacingRuntime {
+    return createRacingRuntimeState(contract);
+  },
+
+  stepRacingRuntime(runtime: RacingRuntime, frameDeltaSec: number, input: RacingVehicleInput): number {
+    return tickRacingRuntime(runtime, frameDeltaSec, input);
+  },
+
+  resetRacingRuntime(runtime: RacingRuntime): void {
+    resetRacingRuntimeState(runtime);
+  },
+
   createLevelWorld(
     level: number,
     customChar: GeneratedCharacterSpec | null = null,
     genreId = 'platformer',
-    editorConfig?: UnifiedEditorConfig
+    editorConfig?: UnifiedEditorConfig,
+    options?: GameWorldCreateOptions
   ): GameWorld {
     const lvl = Math.min(3, Math.max(1, level));
     const def = LEVEL_DEFINITIONS[lvl] ?? LEVEL_DEFINITIONS[1];
     const simKind = simKindForGenre(genreId);
-    return new GameWorld(lvl, def, genreId, simKind, customChar, editorConfig);
+    return new GameWorld(lvl, def, genreId, simKind, customChar, editorConfig, options);
   },
 
   usePotion(world: GameWorld): boolean {
@@ -555,6 +666,40 @@ export const GameSimulation = {
     }
 
     if (world.simKind === 'RUNNER') {
+      if (world.racingRuntime) {
+        const rt = world.racingRuntime;
+        const autoDrive = aiMode === 'autopilot';
+        const throttle = autoDrive ? 0.92 : input.moveY < -0.05 ? Math.min(1, -input.moveY) : 0;
+        const brake = autoDrive ? 0 : input.moveY > 0.05 ? Math.min(1, input.moveY) : 0;
+        const steer = autoDrive
+          ? Math.max(-0.55, Math.min(0.55, -rt.lateralOffsetM * 0.25))
+          : input.moveX;
+        const handbrake = !autoDrive && (input.jumpHeld || input.attackPressed);
+        const boost = input.dashPressed || input.burstPressed;
+        const prevLap = rt.currentLap;
+        tickRacingRuntime(rt, dt, { throttle, brake, steer, handbrake, boost });
+
+        if (rt.currentLap > prevLap) {
+          events.push({ type: 'shard', panX: 0 });
+        }
+        world.trackDist = Math.floor(rt.totalDistanceM);
+        world.speedKmh = Math.round(Math.abs(rt.vehicle.speedMps) * 3.6);
+        world.comboCount = rt.driftScore;
+        world.score = Math.max(world.score, Math.floor(rt.totalDistanceM * 1.5 + rt.driftScore));
+
+        if (rt.boosting && Math.random() < 0.45) {
+          world.particles.spawn(world.def.worldWidth * 0.5, world.def.groundY - 24, -40, 12, 0.25, 3, 1);
+        }
+        if (rt.status === 'finished' && world.status === 'playing') {
+          world.status = 'victory';
+          world.score += Math.max(100, (5 - Math.min(4, rt.playerPosition)) * 250);
+          events.push({ type: 'victory', panX: 0 });
+        }
+        world.particles.step(dt);
+        world.floaters.step(dt);
+        syncWorldLights(world);
+        return events;
+      }
       if (world.laneSwitchCd <= 0 && Math.abs(input.moveY) > 0.45) {
         world.lane = Math.min(2, Math.max(0, world.lane + (input.moveY > 0 ? 1 : -1)));
         world.laneSwitchCd = 0.18;
@@ -1020,6 +1165,17 @@ export const GameSimulation = {
       }
     }
 
+    // Seeded world hazards (~ tiles)
+    if (!cfg.practiceMode && p.invulnTimer <= 0 && world.hazards.length > 0) {
+      for (const hz of world.hazards) {
+        if (rectsOverlap(p.x, p.y, p.w, p.h, hz.x, hz.y, hz.w, hz.h)) {
+          p.vy = -210;
+          damagePlayer(world, 10, events);
+          break;
+        }
+      }
+    }
+
     // Unlock Gate check
     const bossAlive = world.def.hasBoss && world.enemies.some((e) => e.archetype === 'boss_kala' && !e.dead);
     const activeSwitches = world.switches.filter((sw) => sw.active).length;
@@ -1135,8 +1291,13 @@ export const GameSimulation = {
   toHudSnapshot(world: GameWorld, fps: number, dynamicScale: number, aiMode: AiPlayMode): HudSnapshot {
     const boss = world.enemies.find((e) => e.archetype === 'boss_kala' && !e.dead);
     const vnNode = world.simKind === 'VISUAL_NOVEL' ? VN_STORY_NODES[world.vnStep] : undefined;
+    const rt = world.racingRuntime;
     let obj: string;
-    if (world.gateUnlocked) {
+    if (rt) {
+      obj = rt.status === 'finished'
+        ? `Finis Posisi #${rt.playerPosition}/${rt.totalRacers} · Drift ${rt.driftScore}`
+        : `Lap ${rt.currentLap}/${rt.lapsTarget} · Pos ${rt.playerPosition}/${rt.totalRacers} · ${rt.biome.toUpperCase()}`;
+    } else if (world.gateUnlocked) {
       obj = 'Masuk ke Gerbang Cahaya Timur!';
     } else if (world.def.hasBoss && boss) {
       obj = `Kalahkan Boss Kala & kumpulkan Light Shard (${world.shardsTotal}/${world.def.requiredShards})`;
@@ -1164,9 +1325,9 @@ export const GameSimulation = {
       gateUnlocked: world.gateUnlocked,
       fps,
       dynamicScale,
-      drawCalls: 11 + world.enemies.filter((e) => !e.dead).length + world.projectiles.length,
+      drawCalls: rt ? 22 : 11 + world.enemies.filter((e) => !e.dead).length + world.projectiles.length,
       culledCount: 0,
-      activeEntities: 4 + world.enemies.length + world.projectiles.length,
+      activeEntities: rt ? 1 + rt.aiRivals.length : 4 + world.enemies.length + world.projectiles.length,
       heapMb: 16.4 + world.projectiles.length * 0.08,
       bossHp: boss?.hp ?? 0,
       bossMaxHp: boss?.maxHp ?? 0,
@@ -1190,7 +1351,23 @@ export const GameSimulation = {
             totalSteps: VN_STORY_NODES.length,
             choices: vnNode.choices.map((c) => c[0])
           }
-        : null
+        : null,
+      biome: world.worldVariation?.biome,
+      worldTileCount: world.worldVariation ? world.worldVariation.widthTiles * world.worldVariation.heightTiles : undefined,
+      raceLap: rt?.currentLap,
+      raceTotalLaps: rt?.lapsTarget,
+      racePosition: rt?.playerPosition,
+      raceTotalRacers: rt?.totalRacers,
+      raceDriftScore: rt?.driftScore,
+      raceNitro: rt ? Math.round(rt.nitro) : undefined,
+      raceCamera: rt?.camera,
+      raceHandling: rt?.handling,
+      raceVehicleClass: rt?.vehicleClass,
+      raceBiome: rt?.biome,
+      raceEvent: rt?.event,
+      raceElapsedSec: rt ? Number(rt.elapsedSec.toFixed(1)) : undefined,
+      raceBestLapSec: rt?.bestLapSec,
+      raceSurface: rt?.defaultSurface
     };
   }
 };

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Activity, Camera, Film, Pause, Play, RefreshCw, Wrench, X } from 'lucide-react';
+import { Activity, Camera, Car, Film, Pause, Play, RefreshCw, Video, Wrench, X } from 'lucide-react';
 import { GameCanvasRenderers } from '../canvas/gameCanvasRenderers';
 import { FramePacingProbe, FramePacingReport } from '../engine/architecture12Layers';
 import { ArtStyles } from '../engine/artStyles';
@@ -9,6 +9,7 @@ import { I18n } from '../engine/i18n';
 import { QolbuConstants } from '../engine/qolbuCore';
 import { SoundEngine } from '../engine/soundEngine';
 import { useEngineStore } from '../state/useEngineStore';
+import { RacingGarageModal } from './RacingGarageModal';
 import { ActionButton } from './ui/Primitives';
 
 function findFirstConnectedGamepad(pads: ArrayLike<Gamepad | null> | null): Gamepad | null {
@@ -155,6 +156,7 @@ export const GameShellScreen: React.FC = () => {
     loadProgress,
     setRecordedClip,
     markV4Checkpoint,
+    cycleRacingCamera,
     showBanner
   } = useEngineStore();
 
@@ -163,6 +165,7 @@ export const GameShellScreen: React.FC = () => {
   const probeRef = useRef<FramePacingProbe>(new FramePacingProbe(120));
 
   const [showProfiler, setShowProfiler] = useState(false);
+  const [showGarageModal, setShowGarageModal] = useState(false);
   const [profilerStats, setProfilerStats] = useState<FramePacingReport>(() => probeRef.current.getReport());
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
   const [recordingClip, setRecordingClip] = useState(false);
@@ -207,6 +210,16 @@ export const GameShellScreen: React.FC = () => {
     p2AttackPressed: false,
     p2DashPressed: false
   });
+  const racingHoldRef = useRef({
+    gas: false,
+    brake: false,
+    left: false,
+    right: false,
+    drift: false,
+    nitro: false
+  });
+  const showGarageRef = useRef(false);
+  showGarageRef.current = showGarageModal;
   const latestStateRef = useRef(state);
   latestStateRef.current = state;
 
@@ -277,6 +290,12 @@ export const GameShellScreen: React.FC = () => {
       touchMoveRef.current.y = 0;
       p2TouchMoveRef.current.x = 0;
       p2TouchMoveRef.current.y = 0;
+      racingHoldRef.current.gas = false;
+      racingHoldRef.current.brake = false;
+      racingHoldRef.current.left = false;
+      racingHoldRef.current.right = false;
+      racingHoldRef.current.drift = false;
+      racingHoldRef.current.nitro = false;
       probeRef.current.markPaused();
     };
     const onVisibility = () => {
@@ -313,20 +332,51 @@ export const GameShellScreen: React.FC = () => {
       }
 
       if (e.code === 'Escape' || e.code === 'KeyP') {
+        if (showGarageRef.current) {
+          setShowGarageModal(false);
+          if (latestStateRef.current.shellState === 'PAUSED') resumeGame();
+          return;
+        }
         if (photoPreviewUrl) {
           setPhotoPreviewUrl(null);
           resumeGame();
           return;
         }
+        racingHoldRef.current.gas = false;
+        racingHoldRef.current.brake = false;
+        racingHoldRef.current.left = false;
+        racingHoldRef.current.right = false;
+        racingHoldRef.current.drift = false;
+        racingHoldRef.current.nitro = false;
         if (latestStateRef.current.shellState === 'PLAYING') pauseGame();
         else if (latestStateRef.current.shellState === 'PAUSED') resumeGame();
         return;
       }
 
-      if (latestStateRef.current.shellState !== 'PLAYING') return;
+      if (latestStateRef.current.shellState !== 'PLAYING' || showGarageRef.current) return;
       setActiveInputKind('Keyboard');
       const ioCfg = latestStateRef.current.editorConfig.io;
       const is2P = Boolean(latestStateRef.current.local2pMode);
+      const isRacingKey = latestStateRef.current.activeGenreId === 'racing';
+
+      if (isRacingKey) {
+        if (e.code === 'ArrowLeft' || e.code === 'KeyA' || e.code === ioCfg.moveLeftKey) racingHoldRef.current.left = true;
+        if (e.code === 'ArrowRight' || e.code === 'KeyD' || e.code === ioCfg.moveRightKey) racingHoldRef.current.right = true;
+        if (e.code === 'ArrowUp' || e.code === 'KeyW') racingHoldRef.current.gas = true;
+        if (e.code === 'ArrowDown' || e.code === 'KeyS') racingHoldRef.current.brake = true;
+        if (e.code === 'Space') {
+          e.preventDefault();
+          racingHoldRef.current.drift = true;
+        }
+        if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyK' || e.code === ioCfg.dashKey) {
+          racingHoldRef.current.nitro = true;
+        }
+        if (e.code === 'KeyV' && !e.repeat) {
+          const nextCam = cycleRacingCamera();
+          showBanner(`Kamera Balap: ${nextCam.toUpperCase()}`);
+        }
+        return;
+      }
 
       if (is2P) {
         if (e.code === 'KeyA') keyStateRef.current.left = true;
@@ -375,6 +425,15 @@ export const GameShellScreen: React.FC = () => {
     const onKeyUp = (e: KeyboardEvent) => {
       const ioCfg = latestStateRef.current.editorConfig.io;
       const is2P = Boolean(latestStateRef.current.local2pMode);
+      if (e.code === 'ArrowLeft' || e.code === 'KeyA' || e.code === ioCfg.moveLeftKey) racingHoldRef.current.left = false;
+      if (e.code === 'ArrowRight' || e.code === 'KeyD' || e.code === ioCfg.moveRightKey) racingHoldRef.current.right = false;
+      if (e.code === 'ArrowUp' || e.code === 'KeyW') racingHoldRef.current.gas = false;
+      if (e.code === 'ArrowDown' || e.code === 'KeyS') racingHoldRef.current.brake = false;
+      if (e.code === 'Space') racingHoldRef.current.drift = false;
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyK' || e.code === ioCfg.dashKey) {
+        racingHoldRef.current.nitro = false;
+      }
+
       if (is2P) {
         if (e.code === 'KeyA') keyStateRef.current.left = false;
         if (e.code === 'KeyD') keyStateRef.current.right = false;
@@ -397,7 +456,7 @@ export const GameShellScreen: React.FC = () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [pauseGame, resumeGame, triggerPotion, startOrRestartLevel, photoPreviewUrl]);
+  }, [pauseGame, resumeGame, triggerPotion, startOrRestartLevel, photoPreviewUrl, cycleRacingCamera, showBanner]);
 
   // Fixed-timestep simulation + canvas draw loop with throttled ~10Hz HUD React sync
   useEffect(() => {
@@ -577,33 +636,57 @@ export const GameShellScreen: React.FC = () => {
         }
 
         while (accum >= fixedDt && steps < QolbuConstants.MAX_CATCHUP_STEPS) {
-          const kx = (keyStateRef.current.right ? 1 : 0) - (keyStateRef.current.left ? 1 : 0);
-          const ky = (keyStateRef.current.down ? 1 : 0) - (keyStateRef.current.up ? 1 : 0);
-          const mx =
-            Math.abs(kx) > 0
-              ? kx
-              : Math.abs(padMoveRef.current.x) > 0
-                ? padMoveRef.current.x
-                : touchMoveRef.current.x;
-          const my =
-            Math.abs(ky) > 0
-              ? ky
-              : Math.abs(padMoveRef.current.y) > 0
-                ? padMoveRef.current.y
-                : touchMoveRef.current.y;
+          const isRacingSim = cur.activeGenreId === 'racing' && Boolean(activeWorldRef.current.racingRuntime);
+          if (isRacingSim) {
+            const rh = racingHoldRef.current;
+            const rkx = (rh.right ? 1 : 0) - (rh.left ? 1 : 0);
+            const rky = (rh.brake ? 1 : 0) - (rh.gas ? 1 : 0);
+            input.moveX =
+              Math.abs(rkx) > 0
+                ? rkx
+                : Math.abs(padMoveRef.current.x) > 0
+                  ? padMoveRef.current.x
+                  : touchMoveRef.current.x;
+            input.moveY =
+              Math.abs(rky) > 0
+                ? rky
+                : Math.abs(padMoveRef.current.y) > 0
+                  ? padMoveRef.current.y
+                  : touchMoveRef.current.y;
+            input.jumpPressed = queuedRef.current.jumpPressed;
+            input.jumpHeld = rh.drift || queuedRef.current.jumpHoldFrames > 0;
+            input.attackPressed = false;
+            input.dashPressed = rh.nitro || queuedRef.current.dashPressed;
+            input.burstPressed = queuedRef.current.burstPressed;
+          } else {
+            const kx = (keyStateRef.current.right ? 1 : 0) - (keyStateRef.current.left ? 1 : 0);
+            const ky = (keyStateRef.current.down ? 1 : 0) - (keyStateRef.current.up ? 1 : 0);
+            const mx =
+              Math.abs(kx) > 0
+                ? kx
+                : Math.abs(padMoveRef.current.x) > 0
+                  ? padMoveRef.current.x
+                  : touchMoveRef.current.x;
+            const my =
+              Math.abs(ky) > 0
+                ? ky
+                : Math.abs(padMoveRef.current.y) > 0
+                  ? padMoveRef.current.y
+                  : touchMoveRef.current.y;
+
+            input.moveX = mx;
+            input.moveY = my;
+            input.jumpPressed = queuedRef.current.jumpPressed;
+            input.jumpHeld = queuedRef.current.jumpHoldFrames > 0;
+            input.attackPressed = queuedRef.current.attackPressed;
+            input.dashPressed = queuedRef.current.dashPressed;
+            input.burstPressed = queuedRef.current.burstPressed;
+          }
 
           const p2kx = (p2KeyStateRef.current.right ? 1 : 0) - (p2KeyStateRef.current.left ? 1 : 0);
           const p2ky = (p2KeyStateRef.current.down ? 1 : 0) - (p2KeyStateRef.current.up ? 1 : 0);
           const p2mx = Math.abs(p2kx) > 0 ? p2kx : p2TouchMoveRef.current.x;
           const p2my = Math.abs(p2ky) > 0 ? p2ky : p2TouchMoveRef.current.y;
-
-          input.moveX = mx;
-          input.moveY = my;
-          input.jumpPressed = queuedRef.current.jumpPressed;
-          input.jumpHeld = queuedRef.current.jumpHoldFrames > 0;
-          input.attackPressed = queuedRef.current.attackPressed;
-          input.dashPressed = queuedRef.current.dashPressed;
-          input.burstPressed = queuedRef.current.burstPressed;
           input.p2MoveX = p2mx;
           input.p2MoveY = p2my;
           input.p2AttackPressed = queuedRef.current.p2AttackPressed;
@@ -625,7 +708,10 @@ export const GameShellScreen: React.FC = () => {
         }
 
         const wRef = activeWorldRef.current;
-        const hudSig = `${wRef.level}|${wRef.player.hp}|${wRef.p2Player?.hp ?? 0}|${wRef.pongBall?.p1Score ?? 0}:${wRef.pongBall?.p2Score ?? 0}|${Math.floor(wRef.player.energy)}|${wRef.shardsTotal}|${wRef.coinsTotal}|${wRef.score}|${wRef.gateUnlocked}|${wRef.vnStep}|${currentFps}`;
+        const rRt = wRef.racingRuntime;
+        const hudSig = rRt
+          ? `R|${rRt.currentLap}|${rRt.playerPosition}|${wRef.speedKmh}|${rRt.driftScore}|${Math.round(rRt.nitro)}|${rRt.camera}|${rRt.status}|${currentFps}`
+          : `${wRef.level}|${wRef.player.hp}|${wRef.p2Player?.hp ?? 0}|${wRef.pongBall?.p1Score ?? 0}:${wRef.pongBall?.p2Score ?? 0}|${Math.floor(wRef.player.energy)}|${wRef.shardsTotal}|${wRef.coinsTotal}|${wRef.score}|${wRef.gateUnlocked}|${wRef.vnStep}|${currentFps}`;
         const discreteChange = allEvents.length > 0 || wRef.status !== 'playing';
         if (discreteChange || (hudSig !== lastHudSig && nowMs - lastHudSyncMs >= 160)) {
           lastHudSyncMs = nowMs;
@@ -825,7 +911,26 @@ export const GameShellScreen: React.FC = () => {
   const cfg = state.touchConfig;
   const joyLeft = cfg.joystickSide !== 'right';
   const canRecordVideo = runtimeCaps.mediaRecorderWebM;
+  const isRacingMode = state.activeGenreId === 'racing' && Boolean(hud.raceTotalLaps);
   const isLocal2p = Boolean(state.local2pMode && (state.activeGenreId === 'fighting' || state.activeGenreId === 'pong'));
+
+  const bindRacingHoldButton = (field: 'gas' | 'brake' | 'left' | 'right' | 'drift' | 'nitro') => ({
+    onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      setActiveInputKind('Sentuh');
+      racingHoldRef.current[field] = true;
+    },
+    onPointerUp: () => {
+      racingHoldRef.current[field] = false;
+    },
+    onPointerCancel: () => {
+      racingHoldRef.current[field] = false;
+    },
+    onLostPointerCapture: () => {
+      racingHoldRef.current[field] = false;
+    }
+  });
 
   return (
     <div
@@ -847,20 +952,36 @@ export const GameShellScreen: React.FC = () => {
               }}
             >
               <div className="min-w-0 flex-1">
-                <div className="tabular-nums text-xs font-bold text-slate-100 sm:text-sm">
-                  Lv.{hud.level} {hud.levelName}
-                  {state.editorConfig.screen.showHpEnergy && ` · HP ${hud.hp}/${hud.maxHp} · EN ${hud.energy}`}
-                </div>
-                {state.editorConfig.screen.hudLayout !== 'minimal' &&
-                  (state.editorConfig.screen.showScoreCoins || state.editorConfig.screen.showFpsMeter) && (
-                    <div className="tabular-nums text-[11px] font-medium" style={{ color: 'var(--me-primary)' }}>
-                      {state.editorConfig.screen.showScoreCoins
-                        ? `Shards ${hud.shards}/${hud.requiredShards} · Sw ${hud.switchesActive}/${hud.requiredSwitches} · Coins ${hud.coins} · Score ${hud.score}`
-                        : ''}
-                      {state.editorConfig.screen.showScoreCoins && state.editorConfig.screen.showFpsMeter ? ' · ' : ''}
-                      {state.editorConfig.screen.showFpsMeter ? `${hud.fps} FPS` : ''}
+                {isRacingMode ? (
+                  <>
+                    <div className="tabular-nums text-xs font-bold text-slate-100 sm:text-sm">
+                      LAP {hud.raceLap ?? 1}/{hud.raceTotalLaps ?? 1} · POS {hud.racePosition ?? 1}/{hud.raceTotalRacers ?? 1} ·{' '}
+                      <span className="text-sky-300">{hud.speedKmh ?? 0} KM/H</span>
                     </div>
-                  )}
+                    <div className="tabular-nums text-[11px] font-medium" style={{ color: 'var(--me-primary)' }}>
+                      DRIFT {hud.raceDriftScore ?? 0} · NITRO {hud.raceNitro ?? 100}% · CAM{' '}
+                      {(hud.raceCamera ?? 'chase').toUpperCase()} · {(hud.raceVehicleClass ?? 'car').toUpperCase()} ·{' '}
+                      {hud.fps} FPS
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="tabular-nums text-xs font-bold text-slate-100 sm:text-sm">
+                      Lv.{hud.level} {hud.levelName}
+                      {state.editorConfig.screen.showHpEnergy && ` · HP ${hud.hp}/${hud.maxHp} · EN ${hud.energy}`}
+                    </div>
+                    {state.editorConfig.screen.hudLayout !== 'minimal' &&
+                      (state.editorConfig.screen.showScoreCoins || state.editorConfig.screen.showFpsMeter) && (
+                        <div className="tabular-nums text-[11px] font-medium" style={{ color: 'var(--me-primary)' }}>
+                          {state.editorConfig.screen.showScoreCoins
+                            ? `Shards ${hud.shards}/${hud.requiredShards} · Sw ${hud.switchesActive}/${hud.requiredSwitches} · Coins ${hud.coins} · Score ${hud.score}`
+                            : ''}
+                          {state.editorConfig.screen.showScoreCoins && state.editorConfig.screen.showFpsMeter ? ' · ' : ''}
+                          {state.editorConfig.screen.showFpsMeter ? `${hud.fps} FPS` : ''}
+                        </div>
+                      )}
+                  </>
+                )}
                 <div className="truncate text-[10px] text-slate-300">
                   Input: <strong className="text-sky-300">{activeInputKind}</strong> ·{' '}
                   {gamepadInfo.connected ? gamepadInfo.name : 'Tekan tombol apa saja di gamepad'}
@@ -875,7 +996,49 @@ export const GameShellScreen: React.FC = () => {
                   </div>
                 )}
               </div>
-              <div className="flex shrink-0 items-center justify-end gap-1.5">
+              <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                {isRacingMode && (
+                  <>
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      aria-label="Ganti Kamera Balap"
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        const nextCam = cycleRacingCamera();
+                        showBanner(`Kamera Balap: ${nextCam.toUpperCase()}`);
+                      }}
+                      className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center gap-1 rounded-xl border px-2 text-xs font-bold"
+                      style={{
+                        backgroundColor: 'var(--me-surface-variant)',
+                        borderColor: 'var(--me-border)',
+                        color: 'var(--me-text)'
+                      }}
+                    >
+                      <Video className="h-4 w-4 shrink-0" />
+                      <span className="hidden sm:inline">{(hud.raceCamera ?? 'chase').toUpperCase()}</span>
+                    </button>
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      aria-label="Buka Garasi Balap"
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        if (state.shellState === 'PLAYING') pauseGame();
+                        setShowGarageModal(true);
+                      }}
+                      className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center gap-1 rounded-xl border px-2 text-xs font-bold"
+                      style={{
+                        backgroundColor: 'var(--me-surface-variant)',
+                        borderColor: 'var(--me-primary)',
+                        color: 'var(--me-primary)'
+                      }}
+                    >
+                      <Car className="h-4 w-4 shrink-0" />
+                      <span className="hidden sm:inline">Garasi</span>
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
                   tabIndex={-1}
@@ -1110,8 +1273,99 @@ export const GameShellScreen: React.FC = () => {
         </div>
       )}
 
-      {/* Customizable Touch Controls (1P Standard or Local 2P Split Controls) */}
-      {state.shellState === 'PLAYING' && (
+      {/* Customizable Touch Controls (Racing Pedals, 1P Standard, or Local 2P Split Controls) */}
+      {state.shellState === 'PLAYING' && isRacingMode && (
+        <>
+          <div
+            className="absolute bottom-0 z-10 flex items-end gap-2.5"
+            style={{
+              [joyLeft ? 'left' : 'right']: `${Math.max(12, cfg.joystickOffsetX)}px`,
+              bottom: `${Math.max(14, cfg.joystickOffsetY)}px`,
+              opacity: cfg.opacity
+            }}
+          >
+            <button
+              type="button"
+              aria-label="Belok Kiri"
+              {...bindRacingHoldButton('left')}
+              className="flex min-h-[54px] min-w-[54px] cursor-pointer touch-none items-center justify-center rounded-full border-2 text-sm font-extrabold shadow-lg active:scale-90 select-none"
+              style={{ backgroundColor: 'rgba(11, 18, 33, 0.85)', borderColor: '#38bdf8', color: '#f8fafc' }}
+            >
+              ◀
+            </button>
+            <button
+              type="button"
+              aria-label="Belok Kanan"
+              {...bindRacingHoldButton('right')}
+              className="flex min-h-[54px] min-w-[54px] cursor-pointer touch-none items-center justify-center rounded-full border-2 text-sm font-extrabold shadow-lg active:scale-90 select-none"
+              style={{ backgroundColor: 'rgba(11, 18, 33, 0.85)', borderColor: '#38bdf8', color: '#f8fafc' }}
+            >
+              ▶
+            </button>
+          </div>
+
+          <div
+            className="absolute bottom-0 z-10 flex items-end gap-2"
+            style={{
+              [joyLeft ? 'right' : 'left']: '14px',
+              bottom: `${Math.max(14, cfg.joystickOffsetY)}px`,
+              opacity: cfg.opacity
+            }}
+          >
+            <button
+              type="button"
+              aria-label="Nitro Boost"
+              {...bindRacingHoldButton('nitro')}
+              className="flex min-h-[52px] min-w-[52px] cursor-pointer touch-none items-center justify-center rounded-full text-[11px] font-extrabold shadow-lg active:scale-90 select-none"
+              style={{ backgroundColor: '#a855f7', color: '#090f1d' }}
+            >
+              NITRO
+            </button>
+            <button
+              type="button"
+              aria-label="Rem dan Drift"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.currentTarget.setPointerCapture?.(e.pointerId);
+                setActiveInputKind('Sentuh');
+                racingHoldRef.current.brake = true;
+                racingHoldRef.current.drift = true;
+              }}
+              onPointerUp={() => {
+                racingHoldRef.current.brake = false;
+                racingHoldRef.current.drift = false;
+              }}
+              onPointerCancel={() => {
+                racingHoldRef.current.brake = false;
+                racingHoldRef.current.drift = false;
+              }}
+              onLostPointerCapture={() => {
+                racingHoldRef.current.brake = false;
+                racingHoldRef.current.drift = false;
+              }}
+              className="flex min-h-[52px] min-w-[52px] cursor-pointer touch-none items-center justify-center rounded-full text-[11px] font-extrabold shadow-lg active:scale-90 select-none"
+              style={{ backgroundColor: '#f43f5e', color: '#090f1d' }}
+            >
+              DRIFT
+            </button>
+            <button
+              type="button"
+              aria-label="Gas Pedal"
+              {...bindRacingHoldButton('gas')}
+              className="flex min-h-[58px] min-w-[58px] cursor-pointer touch-none items-center justify-center rounded-full text-xs font-extrabold shadow-lg active:scale-90 select-none"
+              style={{ backgroundColor: '#10b981', color: '#090f1d' }}
+            >
+              GAS
+            </button>
+          </div>
+
+          <div className="pointer-events-none absolute bottom-1.5 left-1/2 hidden -translate-x-1/2 rounded-lg bg-slate-950/90 px-3 py-0.5 text-[10px] text-slate-300 md:block">
+            Kemudi: W/▲ Gas · S/▼ Rem · A/D/◀/▶ Belok · Space Drift · Shift/K Nitro · V Kamera · Esc Pause
+          </div>
+        </>
+      )}
+
+      {state.shellState === 'PLAYING' && !isRacingMode && (
         <>
           <div
             className="absolute bottom-0 z-10"
@@ -1350,12 +1604,18 @@ export const GameShellScreen: React.FC = () => {
         </OverlayModal>
       )}
 
-      {state.shellState === 'PAUSED' && !photoPreviewUrl && (
+      {state.shellState === 'PAUSED' && !photoPreviewUrl && !showGarageModal && (
         <OverlayModal title={tr.pausedTitle} subtitle={`Lv.${state.activeLevel} · Score ${state.hud.score}`}>
           <ActionButton fullWidth onClick={resumeGame}>
             <Play className="h-4 w-4 fill-current" />
             <span>{tr.resumeGame}</span>
           </ActionButton>
+          {isRacingMode && (
+            <ActionButton variant="tonal" fullWidth onClick={() => setShowGarageModal(true)}>
+              <Car className="h-4 w-4" />
+              <span>Buka Garasi ({state.racingCareer?.credits ?? 400} CR)</span>
+            </ActionButton>
+          )}
           <ActionButton variant="outline" fullWidth onClick={() => startOrRestartLevel(state.activeLevel)}>
             <RefreshCw className="h-4 w-4" />
             <span>{tr.restartLevel}</span>
@@ -1392,18 +1652,40 @@ export const GameShellScreen: React.FC = () => {
         </OverlayModal>
       )}
 
-      {(state.shellState === 'VICTORY' || state.shellState === 'GAMEOVER') && (
+      {(state.shellState === 'VICTORY' || state.shellState === 'GAMEOVER') && !showGarageModal && (
         <OverlayModal
-          title={state.shellState === 'VICTORY' ? tr.victoryTitle : tr.gameoverTitle}
-          subtitle={`Score ${state.hud.score} · Coins ${state.hud.coins} · Kills ${state.hud.kills}`}
+          title={
+            isRacingMode && state.shellState === 'VICTORY'
+              ? `FINIS POSISI #${hud.racePosition ?? 1}/${hud.raceTotalRacers ?? 1}`
+              : state.shellState === 'VICTORY'
+                ? tr.victoryTitle
+                : tr.gameoverTitle
+          }
+          subtitle={
+            isRacingMode
+              ? `Waktu ${(hud.raceElapsedSec ?? 0).toFixed(1)}s · Drift ${hud.raceDriftScore ?? 0}${
+                  hud.raceBestLapSec ? ` · Best Lap ${hud.raceBestLapSec.toFixed(1)}s` : ''
+                } · Kredit ${state.racingCareer?.credits ?? 400} CR`
+              : `Score ${state.hud.score} · Coins ${state.hud.coins} · Kills ${state.hud.kills}`
+          }
         >
           <ActionButton
             data-start="true"
             fullWidth
-            onClick={() => startOrRestartLevel(state.shellState === 'VICTORY' ? 1 : state.activeLevel)}
+            onClick={() => startOrRestartLevel(state.shellState === 'VICTORY' && !isRacingMode ? 1 : state.activeLevel)}
           >
-            {state.shellState === 'VICTORY' ? 'Play Again (Ch. 1)' : tr.restartLevel}
+            {isRacingMode
+              ? 'Balap Lagi'
+              : state.shellState === 'VICTORY'
+                ? 'Play Again (Ch. 1)'
+                : tr.restartLevel}
           </ActionButton>
+          {isRacingMode && (
+            <ActionButton variant="tonal" fullWidth onClick={() => setShowGarageModal(true)}>
+              <Car className="h-4 w-4" />
+              <span>Upgrade di Garasi ({state.racingCareer?.credits ?? 400} CR)</span>
+            </ActionButton>
+          )}
           <ActionButton variant="outline" fullWidth onClick={() => openStudioTab('play')}>
             {tr.openStudio}
           </ActionButton>
@@ -1412,6 +1694,18 @@ export const GameShellScreen: React.FC = () => {
           </ActionButton>
         </OverlayModal>
       )}
+
+      <RacingGarageModal
+        open={showGarageModal}
+        onClose={() => {
+          setShowGarageModal(false);
+          if (state.shellState === 'PAUSED') resumeGame();
+        }}
+        onRestartRace={() => {
+          setShowGarageModal(false);
+          startOrRestartLevel(state.activeLevel);
+        }}
+      />
     </div>
   );
 };

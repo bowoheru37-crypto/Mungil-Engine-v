@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { generateWorldVariation, promptExcludesRole } from './proceduralWorld';
+import {
+  buildRuntimeWorldLayoutFromVariation,
+  generateWorldVariation,
+  promptExcludesRole,
+  validateWorldVariationPlayability
+} from './proceduralWorld';
 import { MeshAndBlueprintGenerators } from './meshAndBlueprintGenerators';
 
 test('world recipe is deterministic for an explicit seed', () => {
@@ -99,4 +104,52 @@ test('generated tile grid is bounded, rectangular and has a guaranteed spawn-to-
   assert.ok(center.endsWith('G#'));
   assert.ok(center.slice(1, -1).split('').every((tile) => tile === '.' || tile === 'S' || tile === 'G'));
   assert.deepEqual(world.solidTiles, ['#']);
+  const report = validateWorldVariationPlayability(world);
+  assert.equal(report.valid, true);
+  assert.equal(report.reachable, true);
+  assert.ok(report.shortestPathSteps > 10);
 });
+
+test('playability validator rejects blocked corridors, missing spawn/goal, and invalid dims', () => {
+  const world = generateWorldVariation(101, '2D forest dungeon', '2D');
+  const blocked = {
+    ...world,
+    tileRows: world.tileRows.map((row) => row.slice(0, 10) + '#' + row.slice(11))
+  };
+  const blockedReport = validateWorldVariationPlayability(blocked);
+  assert.equal(blockedReport.valid, false);
+  assert.equal(blockedReport.reachable, false);
+  assert.ok(blockedReport.issues.some((i) => i.code === 'UNREACHABLE_GOAL'));
+
+  const noSpawn = {
+    ...world,
+    tileRows: world.tileRows.map((row) => row.replace('S', '.'))
+  };
+  assert.equal(validateWorldVariationPlayability(noSpawn).valid, false);
+});
+
+test('runtime layout materializer respects pickup exclusions and creates platforms', () => {
+  const world = generateWorldVariation(404, '2D volcanic dungeon', '2D');
+  const layout = buildRuntimeWorldLayoutFromVariation(world, 1280, 360, { excludePickups: true });
+  assert.ok(layout.platforms.length >= 3);
+  assert.equal(layout.shards.length, 0);
+  assert.equal(layout.coins.length, 0);
+});
+
+test('fuzz property test: 50 random Unicode prompts and edge seeds stay playable and bounded', () => {
+  const prompts = [
+    '', '   ', 'hutan 🔥 2D', 'gurun 3D tanpa musuh', 'kota cyberpunk #1 & salju',
+    'gua gelap tanpa item dan musuh', 'rumah adat sunda angker 2.5D', 'pantai tropis',
+    'balap mobil gunung', 'dungeon 12345 — ∞'
+  ];
+  const edgeSeeds = [0, -1, 1, 7, 42, 99999, 0x7fffffff, 0xffffffff, Number.NaN, 123456];
+  for (let i = 0; i < 50; i++) {
+    const prompt = prompts[i % prompts.length] + ` #${i}`;
+    const seed = edgeSeeds[i % edgeSeeds.length] + i;
+    const spec = generateWorldVariation(seed, prompt, i % 3 === 0 ? '3D-Stack' : '2D');
+    const report = validateWorldVariationPlayability(spec);
+    assert.equal(report.valid, true, `Failed on fuzz iteration ${i}: ${JSON.stringify(report.issues)}`);
+    assert.equal(report.reachable, true);
+  }
+});
+
