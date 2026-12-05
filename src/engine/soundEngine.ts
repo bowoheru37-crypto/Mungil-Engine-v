@@ -190,6 +190,27 @@ class SoundEngineService {
     this.suspended = false;
   }
 
+  dispose(): void {
+    this.stopTracker();
+    this.clearPendingSfx();
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore cleanup failure in restricted WebViews.
+      }
+    }
+    if (this.ctx) {
+      const target = this.ctx;
+      this.ctx = null;
+      this.outBus = null;
+      this.activeVoices = 0;
+      if (target.state !== 'closed') {
+        void target.close().catch(() => {});
+      }
+    }
+  }
+
   speakText(text: string, langCode = 'id', pitch = 1, rate = 1): void {
     if (this.muted || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     if (typeof text !== 'string' || text.length === 0) return;
@@ -350,8 +371,8 @@ class SoundEngineService {
         this.playTone(760 * jitter, 1180 * jitter, 0.16, 'triangle', 0.22 * atten, pan);
         break;
       case 'potion':
-        this.playTone(440, 880, 0.14, 'sine', 0.18);
-        this.scheduleSfx(() => this.playTone(660, 1180, 0.13, 'triangle', 0.14), 50);
+        this.playToneAtOffset(440, 880, 0.14, 'sine', 0.18, 0, 0);
+        this.playToneAtOffset(660, 1180, 0.13, 'triangle', 0.14, 0, 0.05);
         break;
       case 'coin':
         this.playTone(680 * jitter, 1020 * jitter, 0.1, 'sine', 0.18 * atten, pan);
@@ -372,23 +393,23 @@ class SoundEngineService {
         this.playTone(170 * jitter, 75 * jitter, 0.16, 'sawtooth', 0.22 * atten, pan);
         break;
       case 'boss_phase':
-        this.playTone(130, 260, 0.24, 'sawtooth', 0.22);
-        this.scheduleSfx(() => this.playTone(196, 392, 0.2, 'square', 0.14), 70);
+        this.playToneAtOffset(130, 260, 0.24, 'sawtooth', 0.22, 0, 0);
+        this.playToneAtOffset(196, 392, 0.2, 'square', 0.14, 0, 0.07);
         break;
       case 'level_clear':
-        this.playTone(392, 523.25, 0.13, 'triangle', 0.2);
-        this.scheduleSfx(() => this.playTone(523.25, 659.25, 0.15, 'triangle', 0.2), 90);
-        this.scheduleSfx(() => this.playTone(659.25, 783.99, 0.2, 'triangle', 0.22), 180);
+        this.playToneAtOffset(392, 523.25, 0.13, 'triangle', 0.2, 0, 0);
+        this.playToneAtOffset(523.25, 659.25, 0.15, 'triangle', 0.2, 0, 0.09);
+        this.playToneAtOffset(659.25, 783.99, 0.2, 'triangle', 0.22, 0, 0.18);
         break;
       case 'victory':
-        this.playTone(523.25, 587.33, 0.13, 'triangle', 0.22);
-        this.scheduleSfx(() => this.playTone(659.25, 783.99, 0.14, 'triangle', 0.22), 100);
-        this.scheduleSfx(() => this.playTone(783.99, 1046.5, 0.26, 'triangle', 0.24), 200);
+        this.playToneAtOffset(523.25, 587.33, 0.13, 'triangle', 0.22, 0, 0);
+        this.playToneAtOffset(659.25, 783.99, 0.14, 'triangle', 0.22, 0, 0.1);
+        this.playToneAtOffset(783.99, 1046.5, 0.26, 'triangle', 0.24, 0, 0.2);
         break;
       case 'gameover':
-        this.playTone(293.66, 220, 0.16, 'sawtooth', 0.2);
-        this.scheduleSfx(() => this.playTone(220, 146.83, 0.2, 'sawtooth', 0.2), 130);
-        this.scheduleSfx(() => this.playTone(146.83, 88, 0.28, 'triangle', 0.18), 260);
+        this.playToneAtOffset(293.66, 220, 0.16, 'sawtooth', 0.2, 0, 0);
+        this.playToneAtOffset(220, 146.83, 0.2, 'sawtooth', 0.2, 0, 0.13);
+        this.playToneAtOffset(146.83, 88, 0.28, 'triangle', 0.18, 0, 0.26);
         break;
       case 'ui_tab':
         this.playTone(480, 680, 0.05, 'triangle', 0.11);
@@ -413,10 +434,23 @@ class SoundEngineService {
     volume: number,
     pan = 0
   ): void {
+    this.playToneAtOffset(startFreq, endFreq, durationSec, wave, volume, pan, 0);
+  }
+
+  private playToneAtOffset(
+    startFreq: number,
+    endFreq: number,
+    durationSec: number,
+    wave: OscillatorType,
+    volume: number,
+    pan = 0,
+    offsetSec = 0
+  ): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
-    const scaledVol = Math.max(0.001, volume * this.sfxVolume);
-    this.scheduleOsc(ctx, wave, startFreq, endFreq, durationSec, scaledVol, ctx.currentTime, pan);
+    const safeOffset = Math.max(0, Math.min(1, offsetSec));
+    const scaledVol = Math.max(0.001, Math.min(0.42, volume * this.sfxVolume));
+    this.scheduleOsc(ctx, wave, startFreq, endFreq, durationSec, scaledVol, ctx.currentTime + safeOffset, pan);
   }
 
   private scheduleOsc(
@@ -433,11 +467,15 @@ class SoundEngineService {
     try {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
+      const safeDur = Math.max(0.02, durationSec);
+      const attackSec = Math.min(0.004, safeDur * 0.2);
+      const peakGain = Math.max(0.001, Math.min(0.45, volume));
       osc.type = wave;
       osc.frequency.setValueAtTime(Math.max(20, startFreq), startTime);
-      osc.frequency.linearRampToValueAtTime(Math.max(20, endFreq), startTime + durationSec);
-      gain.gain.setValueAtTime(Math.max(0.001, volume), startTime);
-      gain.gain.exponentialRampToValueAtTime(0.0001, startTime + durationSec);
+      osc.frequency.linearRampToValueAtTime(Math.max(20, endFreq), startTime + safeDur);
+      gain.gain.setValueAtTime(0.0001, startTime);
+      gain.gain.linearRampToValueAtTime(peakGain, startTime + attackSec);
+      gain.gain.exponentialRampToValueAtTime(0.0001, startTime + safeDur);
 
       const targetOut = this.outBus ?? ctx.destination;
       let panner: StereoPannerNode | null = null;
@@ -464,7 +502,7 @@ class SoundEngineService {
         }
       };
       osc.start(startTime);
-      osc.stop(startTime + durationSec + 0.01);
+      osc.stop(startTime + safeDur + 0.01);
     } catch {
       this.activeVoices = Math.max(0, this.activeVoices - 1);
     }

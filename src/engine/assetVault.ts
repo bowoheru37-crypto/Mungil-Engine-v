@@ -38,16 +38,16 @@ const ALLOWED_MIMES = new Set([
 ]);
 
 const UNSAFE_PATTERNS: RegExp[] = [
-  /<script[\s>]/i,
+  /<script[\s>/]/i,
   /<\/script>/i,
-  /<iframe[\s>]/i,
+  /<iframe[\s>/]/i,
   /javascript\s*:/i,
   /vbscript\s*:/i,
-  /\bon(?:error|load|click|mouseover)\s*=/i,
+  /\bon(?:error|load|click|mouseover|focus|mouseenter)\s*=/i,
   /\bnew\s+Function\s*\(/i,
   /\beval\s*\(/i,
   /__proto__/i,
-  /"prototype"\s*:/i
+  /"(?:prototype|constructor)"\s*:/i
 ];
 
 const ZERO_WIDTH_OR_CONTROL = /[\u200B-\u200D\uFEFF\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
@@ -150,6 +150,7 @@ export function quarantineInspectV4JsonImport(input: {
   const sanitizedName =
     rawName.replace(/[^a-zA-Z0-9._ -]/g, '_').trim().slice(0, 64) || 'project.json';
   const rawText = typeof input.rawText === 'string' ? input.rawText : '';
+  const normalizedRaw = stripHomoglyphsAndControl(rawText);
   const byteLength = new TextEncoder().encode(rawText).length;
   const sizeKb = Number((byteLength / 1024).toFixed(2));
   const reasons: string[] = [];
@@ -170,8 +171,8 @@ export function quarantineInspectV4JsonImport(input: {
   }
 
   for (const pat of UNSAFE_PATTERNS) {
-    if (pat.test(rawText)) {
-      reasons.push('Terdeteksi pola berbahaya (<script / javascript: / onerror= / eval / Function / __proto__ / <iframe / vbscript:).');
+    if (pat.test(normalizedRaw)) {
+      reasons.push('Terdeteksi pola berbahaya (<script / javascript: / onerror= / eval / Function / __proto__ / constructor / <iframe / vbscript:).');
       break;
     }
   }
@@ -195,6 +196,14 @@ export function quarantineInspectV4JsonImport(input: {
         }
         if (reasons.length === 0) {
           sanitizedData = sanitizeQuarantineValue(rawObj) as Record<string, unknown>;
+          const postSerialized = stripHomoglyphsAndControl(JSON.stringify(sanitizedData));
+          for (const pat of UNSAFE_PATTERNS) {
+            if (pat.test(postSerialized)) {
+              reasons.push('Payload terdeteksi mengandung pola berbahaya setelah sanitasi.');
+              sanitizedData = null;
+              break;
+            }
+          }
         }
       }
     } catch {
@@ -270,8 +279,9 @@ export function quarantineValidateAssetImport(input: QuarantineCheckInput): Quar
     };
   }
 
+  const normalizedRaw = stripHomoglyphsAndControl(rawText);
   for (const pat of UNSAFE_PATTERNS) {
-    if (pat.test(rawText)) {
+    if (pat.test(normalizedRaw)) {
       return {
         accepted: false,
         reason: 'Active script or unsafe URI pattern detected and blocked.',

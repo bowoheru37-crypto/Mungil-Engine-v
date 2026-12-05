@@ -116,6 +116,61 @@ export function formatCompactScore(value: number): string {
 }
 
 const skyGradientCache = new WeakMap<CanvasRenderingContext2D, { key: string; grad: CanvasGradient }>();
+const glowSpriteCache = new Map<string, HTMLCanvasElement>();
+const MAX_GLOW_SPRITES = 24;
+
+function getCachedGlowSprite(r: number, g: number, b: number): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const key = `${r},${g},${b}`;
+  const existing = glowSpriteCache.get(key);
+  if (existing) return existing;
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const gCtx = canvas.getContext('2d');
+  if (!gCtx) return null;
+  const grad = gCtx.createRadialGradient(32, 32, 2, 32, 32, 32);
+  grad.addColorStop(0, `rgba(${r}, ${g}, ${b}, 1)`);
+  grad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
+  gCtx.fillStyle = grad;
+  gCtx.fillRect(0, 0, 64, 64);
+  if (glowSpriteCache.size >= MAX_GLOW_SPRITES) {
+    const oldestKey = glowSpriteCache.keys().next().value;
+    if (oldestKey !== undefined) glowSpriteCache.delete(oldestKey);
+  }
+  glowSpriteCache.set(key, canvas);
+  return canvas;
+}
+
+const P2_RIVAL_SPEC: GeneratedCharacterSpec = {
+  id: 'p2_rival',
+  name: 'Player 2',
+  seed: 2,
+  dimension: '2.5D',
+  archetype: 'Shadow Duelist',
+  primaryColor: '#f43f5e',
+  cloakColor: '#a855f7',
+  accentColor: '#fbbf24',
+  weapon: 'Blade',
+  hpBonus: 0,
+  speedMul: 1,
+  spriteGrid: []
+};
+
+const scratchEditorCharSpec: GeneratedCharacterSpec = {
+  id: 'ed_hero',
+  name: 'Bowo',
+  seed: 1,
+  dimension: '2.5D',
+  archetype: 'Shadow Knight',
+  primaryColor: '#38bdf8',
+  cloakColor: '#6366f1',
+  accentColor: '#fde047',
+  weapon: 'Blade',
+  hpBonus: 0,
+  speedMul: 1,
+  spriteGrid: []
+};
 
 function getCachedSkyGradient(
   ctx: CanvasRenderingContext2D,
@@ -560,26 +615,59 @@ export const GameCanvasRenderers = {
     this.drawTreeAsset(ctx, sx(120), groundScreenY, scale * 0.9, style, overrides);
     this.drawTreeAsset(ctx, sx(520), groundScreenY, scale * 1.05, style, overrides);
 
-    // Platforms (level + painted map editor tiles, shaded via precomputed biome LUT & cardinal auto-tile edge)
-    const drawPlats =
-      world.customPlatforms.length > 0 ? [...world.def.platforms, ...world.customPlatforms] : world.def.platforms;
+    // Platforms (level + painted map editor tiles, zero-GC sequential iteration + 3D-Stack perspective bevels)
     const sampleRows = world.worldVariation?.tileRows;
-    for (let pIdx = 0; pIdx < drawPlats.length; pIdx++) {
-      const plat = drawPlats[pIdx];
-      const px = sx(plat.x);
-      const py = sy(plat.y);
-      const pw = plat.w * scale;
-      const ph = plat.h * scale;
-      if (px + pw < -32 || px > w + 32) continue;
-      ctx.fillStyle = biomeLut ? biomeLut.body : ArtStyles.applyStyleTint(style.palette[2], overrides);
-      roundRectPath(ctx, px, py, pw, ph, 4);
-      ctx.fill();
-      const mask = sampleRows
-        ? computeCardinalAutoTileMask(sampleRows, (pIdx * 3 + 2) % (sampleRows[0]?.length || 8), Math.min(sampleRows.length - 1, 4))
-        : null;
-      if (biomeLut || mask?.topEdgeHighlight) {
-        ctx.fillStyle = biomeLut ? biomeLut.topHighlight : ArtStyles.applyStyleTint(style.palette[1], overrides);
-        ctx.fillRect(px + 2, py, Math.max(4, pw - 4), 4);
+    const is3DExtrude =
+      renderMode === '3D-Stack' ||
+      hybridMode === 'real_3d_lowpoly' ||
+      hybridMode === 'isometric_painter';
+    const platBodyColor = biomeLut ? biomeLut.body : ArtStyles.applyStyleTint(style.palette[2], overrides);
+    const platTopColor = biomeLut ? biomeLut.topHighlight : ArtStyles.applyStyleTint(style.palette[1], overrides);
+    const platSideColor = biomeLut ? biomeLut.shadowRim : shadeHexColor(style.palette[2], 0.58, 0.95);
+    const viewCenterX = w * 0.5;
+    let pIdx = 0;
+    for (let listIdx = 0; listIdx < 2; listIdx++) {
+      const platList = listIdx === 0 ? world.def.platforms : world.customPlatforms;
+      for (let i = 0; i < platList.length; i++) {
+        const plat = platList[i];
+        const px = sx(plat.x);
+        const py = sy(plat.y);
+        const pw = plat.w * scale;
+        const ph = plat.h * scale;
+        if (px + pw < -32 || px > w + 32) {
+          pIdx++;
+          continue;
+        }
+        if (is3DExtrude) {
+          const depthShiftX = Math.max(-14, Math.min(14, (viewCenterX - (px + pw * 0.5)) * 0.045));
+          const depthLiftY = 7 * scale;
+          // Extruded 3D side/top bevel polygon
+          ctx.fillStyle = platSideColor;
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          ctx.lineTo(px + depthShiftX, py - depthLiftY);
+          ctx.lineTo(px + pw + depthShiftX, py - depthLiftY);
+          ctx.lineTo(px + pw, py);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = platBodyColor;
+          roundRectPath(ctx, px, py, pw, ph, 4);
+          ctx.fill();
+          ctx.fillStyle = platTopColor;
+          ctx.fillRect(px + Math.min(0, depthShiftX) + 2, py - depthLiftY, Math.max(4, pw - 4), 4);
+        } else {
+          ctx.fillStyle = platBodyColor;
+          roundRectPath(ctx, px, py, pw, ph, 4);
+          ctx.fill();
+          const mask = sampleRows
+            ? computeCardinalAutoTileMask(sampleRows, (pIdx * 3 + 2) % (sampleRows[0]?.length || 8), Math.min(sampleRows.length - 1, 4))
+            : null;
+          if (biomeLut || mask?.topEdgeHighlight) {
+            ctx.fillStyle = platTopColor;
+            ctx.fillRect(px + 2, py, Math.max(4, pw - 4), 4);
+          }
+        }
+        pIdx++;
       }
     }
 
@@ -765,20 +853,6 @@ export const GameCanvasRenderers = {
       ctx.fillText(`P1 ${world.pongBall.p1Score}  :  ${world.pongBall.p2Score} P2`, sx(courtW * 0.5), sy(topY + 20));
     } else if (world.local2pActive && world.p2Player) {
       const p2 = world.p2Player;
-      const p2Spec: GeneratedCharacterSpec = {
-        id: 'p2_rival',
-        name: 'Player 2',
-        seed: 2,
-        dimension: '2.5D',
-        archetype: 'Shadow Duelist',
-        primaryColor: '#f43f5e',
-        cloakColor: '#a855f7',
-        accentColor: '#fbbf24',
-        weapon: 'Blade',
-        hpBonus: 0,
-        speedMul: 1,
-        spriteGrid: []
-      };
       this.drawBowoCharacter(
         ctx,
         sx(p2.x + p2.w * 0.5),
@@ -792,7 +866,7 @@ export const GameCanvasRenderers = {
         -Math.sin(tSec * 2) * 0.35,
         0.15,
         overrides,
-        p2Spec
+        P2_RIVAL_SPEC
       );
       ctx.fillStyle = '#f43f5e';
       ctx.font = 'bold 10px sans-serif';
@@ -800,31 +874,33 @@ export const GameCanvasRenderers = {
       ctx.fillText(`P2 HP ${p2.hp}`, sx(p2.x + p2.w * 0.5), sy(p2.y - 12));
     }
 
-    // Player Bowo with subtle squash-and-stretch + editor character scale/colors
+    // Player Bowo with grounded 3D contact shadow + squash-and-stretch + editor character scale/colors
     const px = sx(world.player.x + world.player.w * 0.5);
     const py = sy(world.player.y + world.player.h * 0.5);
     const stretchY = world.player.animState === 'jump' ? 1.08 : world.player.animState === 'dash' ? 0.92 : 1;
     const squashX = 2 - stretchY;
     const charScale = editorConfig?.character.scale ?? 1;
-    const charRenderSpec: GeneratedCharacterSpec | null = world.customCharacter
-      ? world.customCharacter
-      : editorConfig
-        ? {
-            id: 'ed_hero',
-            name: editorConfig.character.name,
-            seed: 1,
-            dimension: editorConfig.character.dimension,
-            archetype: editorConfig.character.archetype,
-            primaryColor: editorConfig.character.primaryColor,
-            cloakColor: editorConfig.character.cloakColor,
-            accentColor: editorConfig.character.accentColor,
-            weapon: editorConfig.character.weapon,
-            hpBonus: 0,
-            speedMul: 1,
-            spriteGrid: []
-          }
-        : null;
+    let charRenderSpec: GeneratedCharacterSpec | null = null;
+    if (world.customCharacter) {
+      charRenderSpec = world.customCharacter;
+    } else if (editorConfig) {
+      scratchEditorCharSpec.name = editorConfig.character.name;
+      scratchEditorCharSpec.dimension = editorConfig.character.dimension;
+      scratchEditorCharSpec.archetype = editorConfig.character.archetype;
+      scratchEditorCharSpec.primaryColor = editorConfig.character.primaryColor;
+      scratchEditorCharSpec.cloakColor = editorConfig.character.cloakColor;
+      scratchEditorCharSpec.accentColor = editorConfig.character.accentColor;
+      scratchEditorCharSpec.weapon = editorConfig.character.weapon;
+      charRenderSpec = scratchEditorCharSpec;
+    }
     if (world.simKind !== 'PONG') {
+      const heightAboveGround = Math.max(0, groundScreenY - (py + 16 * scale));
+      const shadowScale = Math.max(0.35, 1 - heightAboveGround / 180);
+      ctx.fillStyle = `rgba(0, 0, 0, ${(0.34 * shadowScale).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.ellipse(px, groundScreenY + 2, 16 * scale * charScale * shadowScale, 4.5 * scale * shadowScale, 0, 0, Math.PI * 2);
+      ctx.fill();
+
       const usePixelHero =
         (style.id === 'pixel' || style.id === 'retro') &&
         renderMode !== '3D-Stack' &&
@@ -885,7 +961,7 @@ export const GameCanvasRenderers = {
       ctx.fill();
     }
 
-    // Zero-shadowBlur Dynamic Point Lights (capped <= 8 visible on mobile when glow enabled)
+    // Zero-GC Dynamic Point Lights using cached offscreen glow sprites (<= 8 visible on mobile when glow enabled)
     if (overrides.glow && world.lights.count > 0) {
       let drawnLights = 0;
       ctx.save();
@@ -896,14 +972,17 @@ export const GameCanvasRenderers = {
         const lr = world.lights.radius[i] * scale;
         if (lx + lr < -24 || lx - lr > w + 24) continue;
         const [r, g, b] = ArtStyles.parseHexRgb(world.lights.colorHex[i]);
-        const alpha = world.lights.intensity[i];
-        const lGrad = ctx.createRadialGradient(lx, ly, 2, lx, ly, lr);
-        lGrad.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(3)})`);
-        lGrad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
-        ctx.fillStyle = lGrad;
-        ctx.beginPath();
-        ctx.arc(lx, ly, lr, 0, Math.PI * 2);
-        ctx.fill();
+        const alpha = Math.min(1, Math.max(0, world.lights.intensity[i]));
+        const sprite = getCachedGlowSprite(r, g, b);
+        if (sprite) {
+          ctx.globalAlpha = alpha;
+          ctx.drawImage(sprite, lx - lr, ly - lr, lr * 2, lr * 2);
+        } else {
+          ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${(alpha * 0.45).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(lx, ly, lr, 0, Math.PI * 2);
+          ctx.fill();
+        }
         drawnLights++;
       }
       ctx.restore();

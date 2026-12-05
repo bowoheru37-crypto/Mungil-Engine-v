@@ -54,7 +54,10 @@ export const StudioGeneratorsTab: React.FC = () => {
 
   useEffect(() => {
     if (subTab !== 1) return;
-    const id = window.setInterval(() => setMeshYaw((y) => y + 0.025), 33);
+    const id = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      setMeshYaw((y) => y + 0.025);
+    }, 33);
     return () => window.clearInterval(id);
   }, [subTab]);
 
@@ -136,6 +139,7 @@ export const StudioGeneratorsTab: React.FC = () => {
   useEffect(() => {
     if (subTab !== 5 || !cutPlaying) return;
     const id = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       setPlayhead((p) => (p + 0.033) % Math.max(1, cutscene.durationSec));
     }, 33);
     return () => window.clearInterval(id);

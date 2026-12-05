@@ -9,6 +9,34 @@ import {
 } from '../engine/types';
 import { GameCanvasRenderers, shadeHexColor } from './gameCanvasRenderers';
 
+let meshScratchVertCap = 0;
+let meshRotX = new Float32Array(0);
+let meshRotY = new Float32Array(0);
+let meshRotZ = new Float32Array(0);
+let meshScrX = new Float32Array(0);
+let meshScrY = new Float32Array(0);
+
+let meshScratchTriCap = 0;
+let meshTriZ = new Float32Array(0);
+let meshTriIdx = new Int32Array(0);
+const meshTriShades: string[] = [];
+
+function ensureMeshScratch(vertCount: number, triCount: number): void {
+  if (vertCount > meshScratchVertCap) {
+    meshScratchVertCap = Math.max(vertCount, 256);
+    meshRotX = new Float32Array(meshScratchVertCap);
+    meshRotY = new Float32Array(meshScratchVertCap);
+    meshRotZ = new Float32Array(meshScratchVertCap);
+    meshScrX = new Float32Array(meshScratchVertCap);
+    meshScrY = new Float32Array(meshScratchVertCap);
+  }
+  if (triCount > meshScratchTriCap) {
+    meshScratchTriCap = Math.max(triCount, 512);
+    meshTriZ = new Float32Array(meshScratchTriCap);
+    meshTriIdx = new Int32Array(meshScratchTriCap);
+  }
+}
+
 export const GeneratorRenderers = {
   drawTerrainCanvas(
     ctx: CanvasRenderingContext2D,
@@ -26,7 +54,8 @@ export const GeneratorRenderers = {
     const hex =
       spec.biome === 'storm' ? style.palette[1] : spec.biome === 'obsidian' ? style.palette[7] : style.palette[2];
 
-    spec.heights.forEach((ht, idx) => {
+    for (let idx = 0; idx < spec.heights.length; idx++) {
+      const ht = spec.heights[idx];
       const bh = (ht / 150) * h * 0.78;
       const x = idx * colW;
       const y = h - bh;
@@ -39,10 +68,11 @@ export const GeneratorRenderers = {
         ctx.fillStyle = hex;
         ctx.fillRect(x, y, colW + 0.5, bh);
       }
-    });
+    }
 
     ctx.fillStyle = '#fbbf24';
-    for (const p of spec.platforms) {
+    for (let i = 0; i < spec.platforms.length; i++) {
+      const p = spec.platforms[i];
       const sx = (p.x / 540) * w;
       const sy = (p.y / 240) * h;
       const sw = (p.w / 540) * w;
@@ -109,8 +139,8 @@ export const GeneratorRenderers = {
 
     const kfs = spec.keyframes;
     let active = kfs[0];
-    for (const kf of kfs) {
-      if (kf.timeSec <= playheadSec) active = kf;
+    for (let i = 0; i < kfs.length; i++) {
+      if (kfs[i].timeSec <= playheadSec) active = kfs[i];
     }
     if (active) {
       const shake = active.effect === 'shake' ? Math.sin(playheadSec * 45) * 4 : 0;
@@ -160,57 +190,113 @@ export const GeneratorRenderers = {
     const cosY = Math.cos(yawRad);
     const sinY = Math.sin(yawRad);
 
-    interface ProjectedTri {
-      zAvg: number;
-      p1: [number, number];
-      p2: [number, number];
-      p3: [number, number];
-      shade: string;
+    // Subtle reference turntable ground grid (low-cost 6-line batch)
+    const gridY = -0.95;
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.16)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let g = -2; g <= 2; g++) {
+      const u = g * 0.55;
+      // Rotate two endpoints on Y=gridY plane
+      const ax = -1.1 * cosY - u * sinY;
+      const az = -1.1 * sinY + u * cosY;
+      const bx = 1.1 * cosY - u * sinY;
+      const bz = 1.1 * sinY + u * cosY;
+      const pa = 2.8 / (2.8 - az * 0.6);
+      const pb = 2.8 / (2.8 - bz * 0.6);
+      ctx.moveTo(cx + ax * scale * pa, cy - gridY * scale * pa);
+      ctx.lineTo(cx + bx * scale * pb, cy - gridY * scale * pb);
+
+      const cx0 = u * cosY + 1.1 * sinY;
+      const cz0 = u * sinY - 1.1 * cosY;
+      const dx0 = u * cosY - 1.1 * sinY;
+      const dz0 = u * sinY + 1.1 * cosY;
+      const pc = 2.8 / (2.8 - cz0 * 0.6);
+      const pd = 2.8 / (2.8 - dz0 * 0.6);
+      ctx.moveTo(cx + cx0 * scale * pc, cy - gridY * scale * pc);
+      ctx.lineTo(cx + dx0 * scale * pd, cy - gridY * scale * pd);
+    }
+    ctx.stroke();
+
+    const verts = mesh.vertices;
+    const tris = mesh.triangles;
+    const vCount = verts.length;
+    const tCount = tris.length;
+    if (vCount === 0 || tCount === 0) return;
+
+    ensureMeshScratch(vCount, tCount);
+
+    // 1. Transform vertices once into typed scratch arrays
+    for (let i = 0; i < vCount; i++) {
+      const v = verts[i];
+      const rx = v.x * cosY - v.z * sinY;
+      const ry = v.y;
+      const rz = v.x * sinY + v.z * cosY;
+      meshRotX[i] = rx;
+      meshRotY[i] = ry;
+      meshRotZ[i] = rz;
+      const persp = 2.8 / Math.max(0.4, 2.8 - rz * 0.6);
+      meshScrX[i] = cx + rx * scale * persp;
+      meshScrY[i] = cy - ry * scale * persp;
     }
 
-    const projected: ProjectedTri[] = mesh.triangles.map((tri) => {
-      const v0 = mesh.vertices[tri.a];
-      const v1 = mesh.vertices[tri.b];
-      const v2 = mesh.vertices[tri.c];
-      const rot = (x: number, y: number, z: number): [number, number, number] => [
-        x * cosY - z * sinY,
-        y,
-        x * sinY + z * cosY
-      ];
-      const r0 = rot(v0.x, v0.y, v0.z);
-      const r1 = rot(v1.x, v1.y, v1.z);
-      const r2 = rot(v2.x, v2.y, v2.z);
-      const proj = (p: [number, number, number]): [number, number] => {
-        const persp = 2.8 / (2.8 - p[2] * 0.6);
-        return [cx + p[0] * scale * persp, cy - p[1] * scale * persp];
-      };
-      const ux = r1[0] - r0[0], uy = r1[1] - r0[1], uz = r1[2] - r0[2];
-      const vx = r2[0] - r0[0], vy = r2[1] - r0[1], vz = r2[2] - r0[2];
+    // 2. Shade triangles & record depth into scratch arrays
+    let drawCount = 0;
+    for (let i = 0; i < tCount; i++) {
+      const tri = tris[i];
+      if (
+        tri.a < 0 || tri.a >= vCount ||
+        tri.b < 0 || tri.b >= vCount ||
+        tri.c < 0 || tri.c >= vCount
+      ) {
+        continue;
+      }
+      const r0x = meshRotX[tri.a], r0y = meshRotY[tri.a], r0z = meshRotZ[tri.a];
+      const r1x = meshRotX[tri.b], r1y = meshRotY[tri.b], r1z = meshRotZ[tri.b];
+      const r2x = meshRotX[tri.c], r2y = meshRotY[tri.c], r2z = meshRotZ[tri.c];
+
+      const ux = r1x - r0x, uy = r1y - r0y, uz = r1z - r0z;
+      const vx = r2x - r0x, vy = r2y - r0y, vz = r2z - r0z;
       const nx = uy * vz - uz * vy;
       const ny = uz * vx - ux * vz;
       const nz = ux * vy - uy * vx;
       const len = Math.max(1e-4, Math.sqrt(nx * nx + ny * ny + nz * nz));
-      const ndl = Math.min(1, Math.max(0.25, (nx / len) * 0.4 + (ny / len) * 0.8 + (nz / len) * 0.5));
-      const shade = shadeHexColor(tri.color, 0.45 + 0.55 * ndl, 1);
-      return {
-        zAvg: (r0[2] + r1[2] + r2[2]) / 3,
-        p1: proj(r0),
-        p2: proj(r1),
-        p3: proj(r2),
-        shade
-      };
-    });
+      // Flip normal toward camera if inward-wound lathe mesh
+      const flip = nz < 0 ? -1 : 1;
+      const ndl = Math.min(
+        1,
+        Math.max(0.25, ((nx * flip) / len) * 0.4 + ((ny * flip) / len) * 0.8 + ((nz * flip) / len) * 0.5)
+      );
+      meshTriZ[drawCount] = (r0z + r1z + r2z) / 3;
+      meshTriIdx[drawCount] = i;
+      meshTriShades[i] = shadeHexColor(tri.color, 0.45 + 0.55 * ndl, 1);
+      drawCount++;
+    }
 
-    projected.sort((a, b) => a.zAvg - b.zAvg);
+    // 3. In-place insertion sort far-to-near (fast & zero allocations for low-poly <=800 tris)
+    for (let i = 1; i < drawCount; i++) {
+      const zKey = meshTriZ[i];
+      const idxKey = meshTriIdx[i];
+      let j = i - 1;
+      while (j >= 0 && meshTriZ[j] > zKey) {
+        meshTriZ[j + 1] = meshTriZ[j];
+        meshTriIdx[j + 1] = meshTriIdx[j];
+        j--;
+      }
+      meshTriZ[j + 1] = zKey;
+      meshTriIdx[j + 1] = idxKey;
+    }
 
     ctx.strokeStyle = 'rgba(0, 0, 0, 0.25)';
     ctx.lineWidth = 0.8;
-    for (const pt of projected) {
-      ctx.fillStyle = pt.shade;
+    for (let k = 0; k < drawCount; k++) {
+      const tIdx = meshTriIdx[k];
+      const tri = tris[tIdx];
+      ctx.fillStyle = meshTriShades[tIdx];
       ctx.beginPath();
-      ctx.moveTo(pt.p1[0], pt.p1[1]);
-      ctx.lineTo(pt.p2[0], pt.p2[1]);
-      ctx.lineTo(pt.p3[0], pt.p3[1]);
+      ctx.moveTo(meshScrX[tri.a], meshScrY[tri.a]);
+      ctx.lineTo(meshScrX[tri.b], meshScrY[tri.b]);
+      ctx.lineTo(meshScrX[tri.c], meshScrY[tri.c]);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();

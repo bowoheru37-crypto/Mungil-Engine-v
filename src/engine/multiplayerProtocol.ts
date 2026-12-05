@@ -30,6 +30,7 @@ export interface NetShardSnapshot {
 
 export interface NetRoomSnapshot {
   roomCode: string;
+  hostId: string | null;
   tick: number;
   status: 'waiting' | 'active' | 'victory';
   bossHp: number;
@@ -110,16 +111,25 @@ export class MultiplayerRoomSim {
   private readonly players = new Map<string, NetPlayerSnapshot>();
   private readonly inputs = new Map<string, NetPlayerInput>();
   private readonly lastInputMs = new Map<string, number>();
+  private hostId: string | null = null;
+  private lastResetMs = -Infinity;
 
   constructor(roomCode: string, maxPlayers = 4) {
     this.roomCode = roomCode;
     this.maxPlayers = Math.max(2, maxPlayers);
   }
 
+  getHostId(): string | null {
+    return this.hostId;
+  }
+
   addPlayer(playerId: string, rawName: string): { ok: boolean; error?: string } {
     if (this.players.has(playerId)) return { ok: true };
     if (this.players.size >= this.maxPlayers) {
       return { ok: false, error: 'Room full (max 4 players)' };
+    }
+    if (!this.hostId) {
+      this.hostId = playerId;
     }
     const idx = this.players.size;
     const spawnX = 56 + (idx % 2) * 32;
@@ -151,11 +161,16 @@ export class MultiplayerRoomSim {
     this.players.delete(playerId);
     this.inputs.delete(playerId);
     this.lastInputMs.delete(playerId);
+    if (this.hostId === playerId) {
+      const nextHost = this.players.keys().next();
+      this.hostId = nextHost.done ? null : nextHost.value;
+    }
     if (p) {
       this.lastEvent = `${p.name} left room`;
     }
     if (this.players.size === 0) {
       this.status = 'waiting';
+      this.hostId = null;
     }
   }
 
@@ -168,6 +183,21 @@ export class MultiplayerRoomSim {
     this.lastInputMs.set(playerId, nowMs);
     this.inputs.set(playerId, valid);
     return true;
+  }
+
+  requestResetRound(playerId: string, nowMs = Date.now()): { ok: boolean; error?: string } {
+    if (!this.players.has(playerId)) {
+      return { ok: false, error: 'Not a member of this room.' };
+    }
+    if (this.hostId && this.hostId !== playerId) {
+      return { ok: false, error: 'Only the room host can reset the round.' };
+    }
+    if (nowMs - this.lastResetMs < 1500) {
+      return { ok: false, error: 'Round reset cooldown active.' };
+    }
+    this.lastResetMs = nowMs;
+    this.resetRound();
+    return { ok: true };
   }
 
   resetRound(): void {
@@ -272,6 +302,7 @@ export class MultiplayerRoomSim {
   toSnapshot(): NetRoomSnapshot {
     return {
       roomCode: this.roomCode,
+      hostId: this.hostId,
       tick: this.tick,
       status: this.status,
       bossHp: this.bossHp,

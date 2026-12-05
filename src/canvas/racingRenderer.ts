@@ -106,6 +106,38 @@ function normalizeAngle(rad: number): number {
   return a;
 }
 
+const MAX_RACING_SLICES = 56;
+const sliceYTop = new Float32Array(MAX_RACING_SLICES);
+const sliceYBot = new Float32Array(MAX_RACING_SLICES);
+const sliceCxTop = new Float32Array(MAX_RACING_SLICES);
+const sliceCxBot = new Float32Array(MAX_RACING_SLICES);
+const sliceRwTop = new Float32Array(MAX_RACING_SLICES);
+const sliceRwBot = new Float32Array(MAX_RACING_SLICES);
+const sliceIsAlt = new Uint8Array(MAX_RACING_SLICES);
+const slicePtIdx = new Int32Array(MAX_RACING_SLICES);
+
+const MAX_RIVALS_SCRATCH = 32;
+const rivalIndices = new Int32Array(MAX_RIVALS_SCRATCH);
+const rivalDeltas = new Float32Array(MAX_RIVALS_SCRATCH);
+
+const racingSkyGradCache = new WeakMap<CanvasRenderingContext2D, { key: string; grad: CanvasGradient }>();
+
+function getCachedRacingSkyGrad(
+  ctx: CanvasRenderingContext2D,
+  horizonY: number,
+  topHex: string,
+  botHex: string
+): CanvasGradient {
+  const key = `${horizonY}|${topHex}|${botHex}`;
+  const cached = racingSkyGradCache.get(ctx);
+  if (cached && cached.key === key) return cached.grad;
+  const grad = ctx.createLinearGradient(0, 0, 0, horizonY);
+  grad.addColorStop(0, topHex);
+  grad.addColorStop(1, botHex);
+  racingSkyGradCache.set(ctx, { key, grad });
+  return grad;
+}
+
 function drawVehicleSilhouette(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -444,11 +476,13 @@ export function drawRacingWorld(
           : 0.46;
   const horizonY = Math.round(h * camHorizonRatio);
 
-  // 1. Sky backdrop
-  const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
-  skyGrad.addColorStop(0, ArtStyles.applyStyleTint(theme.skyTop, overrides));
-  skyGrad.addColorStop(1, ArtStyles.applyStyleTint(theme.skyBot, overrides));
-  ctx.fillStyle = skyGrad;
+  // 1. Sky backdrop (cached gradient)
+  ctx.fillStyle = getCachedRacingSkyGrad(
+    ctx,
+    horizonY,
+    ArtStyles.applyStyleTint(theme.skyTop, overrides),
+    ArtStyles.applyStyleTint(theme.skyBot, overrides)
+  );
   ctx.fillRect(0, 0, w, horizonY + 2);
 
   // Parallax mountains / city skyline at horizon
@@ -471,8 +505,8 @@ export function drawRacingWorld(
   ctx.fillStyle = theme.vergeB;
   ctx.fillRect(0, horizonY, w, h - horizonY);
 
-  // 2. Perspective road slices (adaptive LOD for Itel A70: <=24 eco, <=40 mid, <=56 hd)
-  const sliceCount = activeTier === 'hd' ? 56 : activeTier === 'mid' ? 40 : 24;
+  // 2. Perspective road slices (adaptive LOD for Itel A70: <=24 eco, <=40 mid, <=56 hd, zero-GC)
+  const sliceCount = Math.min(MAX_RACING_SLICES, activeTier === 'hd' ? 56 : activeTier === 'mid' ? 40 : 24);
   const pts = rt.track.centerline;
   const loopSegs = Math.max(1, pts.length - 1);
   const playerIdx = Math.floor((rt.distanceOnLapM / Math.max(1, rt.routeLengthM)) * loopSegs) % loopSegs;
@@ -481,23 +515,12 @@ export function drawRacingWorld(
   const baseHeading = pts[playerIdx].headingRad;
   const lookAheadSegs = Math.max(4, Math.min(loopSegs - 1, Math.round((220 / Math.max(1, rt.routeLengthM)) * loopSegs)));
 
-  const sliceScreens: Array<{
-    yTop: number;
-    yBot: number;
-    cxTop: number;
-    cxBot: number;
-    rwTop: number;
-    rwBot: number;
-    isAlt: boolean;
-    idx: number;
-  }> = [];
-
   let prevScreenY = h;
   let prevCx = w * 0.5 - latNorm * w * 0.24;
   let prevRw = roadHalfBaseW;
 
-  for (let s = 1; s <= sliceCount; s++) {
-    const t = s / sliceCount;
+  for (let s = 0; s < sliceCount; s++) {
+    const t = (s + 1) / sliceCount;
     const aheadSeg = Math.round(t * lookAheadSegs);
     const ptIdx = (playerIdx + aheadSeg) % loopSegs;
     const relHeading = normalizeAngle(pts[ptIdx].headingRad - baseHeading);
@@ -512,16 +535,14 @@ export function drawRacingWorld(
     const rwTop = Math.max(10, roadHalfBaseW * (0.07 + 0.93 * persp));
     const cxTop = w * 0.5 - latNorm * rwTop * 0.65 + clampedCurve * (t * t * w * 0.48);
 
-    sliceScreens.push({
-      yTop,
-      yBot: prevScreenY,
-      cxTop,
-      cxBot: prevCx,
-      rwTop,
-      rwBot: prevRw,
-      isAlt: (playerIdx + Math.round(t * 28)) % 2 === 0,
-      idx: ptIdx
-    });
+    sliceYTop[s] = yTop;
+    sliceYBot[s] = prevScreenY;
+    sliceCxTop[s] = cxTop;
+    sliceCxBot[s] = prevCx;
+    sliceRwTop[s] = rwTop;
+    sliceRwBot[s] = prevRw;
+    sliceIsAlt[s] = (playerIdx + Math.round(t * 28)) % 2 === 0 ? 1 : 0;
+    slicePtIdx[s] = ptIdx;
 
     prevScreenY = yTop;
     prevCx = cxTop;
@@ -529,90 +550,115 @@ export function drawRacingWorld(
   }
 
   // Draw far-to-near
-  for (let i = sliceScreens.length - 1; i >= 0; i--) {
-    const sl = sliceScreens[i];
-    if (sl.yBot <= sl.yTop) continue;
-    const yB = sl.yBot + 0.8;
+  for (let i = sliceCount - 1; i >= 0; i--) {
+    const yTop = sliceYTop[i];
+    const yBot = sliceYBot[i];
+    if (yBot <= yTop) continue;
+    const yB = yBot + 0.8;
+    const cxTop = sliceCxTop[i];
+    const cxBot = sliceCxBot[i];
+    const rwTop = sliceRwTop[i];
+    const rwBot = sliceRwBot[i];
+    const isAlt = sliceIsAlt[i] === 1;
 
     // Verge stripe
-    ctx.fillStyle = sl.isAlt ? theme.vergeA : theme.vergeB;
-    ctx.fillRect(0, sl.yTop, w, yB - sl.yTop + 0.5);
+    ctx.fillStyle = isAlt ? theme.vergeA : theme.vergeB;
+    ctx.fillRect(0, yTop, w, yB - yTop + 0.5);
 
     // Rumble curb
-    const curbTop = sl.rwTop * 1.12;
-    const curbBot = sl.rwBot * 1.12;
-    ctx.fillStyle = sl.isAlt ? '#ef4444' : '#f8fafc';
+    const curbTop = rwTop * 1.12;
+    const curbBot = rwBot * 1.12;
+    ctx.fillStyle = isAlt ? '#ef4444' : '#f8fafc';
     ctx.beginPath();
-    ctx.moveTo(sl.cxBot - curbBot, yB);
-    ctx.lineTo(sl.cxTop - curbTop, sl.yTop);
-    ctx.lineTo(sl.cxTop + curbTop, sl.yTop);
-    ctx.lineTo(sl.cxBot + curbBot, yB);
+    ctx.moveTo(cxBot - curbBot, yB);
+    ctx.lineTo(cxTop - curbTop, yTop);
+    ctx.lineTo(cxTop + curbTop, yTop);
+    ctx.lineTo(cxBot + curbBot, yB);
     ctx.closePath();
     ctx.fill();
 
     // Road ribbon
-    ctx.fillStyle = sl.isAlt ? surf.roadA : surf.roadB;
+    ctx.fillStyle = isAlt ? surf.roadA : surf.roadB;
     ctx.beginPath();
-    ctx.moveTo(sl.cxBot - sl.rwBot, yB);
-    ctx.lineTo(sl.cxTop - sl.rwTop, sl.yTop);
-    ctx.lineTo(sl.cxTop + sl.rwTop, sl.yTop);
-    ctx.lineTo(sl.cxBot + sl.rwBot, yB);
+    ctx.moveTo(cxBot - rwBot, yB);
+    ctx.lineTo(cxTop - rwTop, yTop);
+    ctx.lineTo(cxTop + rwTop, yTop);
+    ctx.lineTo(cxBot + rwBot, yB);
     ctx.closePath();
     ctx.fill();
 
     // Center dashed lane & crisp checkered start/finish stripe (index 0 only)
-    if (sl.idx === 0 && i > 0) {
-      const bandH = Math.max(2, (sl.yBot - sl.yTop) * 0.38);
+    if (slicePtIdx[i] === 0 && i > 0) {
+      const bandH = Math.max(2, (yBot - yTop) * 0.38);
       const cols = 8;
-      const colW = (sl.rwTop * 2) / cols;
+      const colW = (rwTop * 2) / cols;
       for (let c = 0; c < cols; c++) {
         ctx.fillStyle = c % 2 === 0 ? '#f8fafc' : '#0f172a';
-        ctx.fillRect(sl.cxTop - sl.rwTop + c * colW, sl.yTop, colW + 0.5, bandH);
+        ctx.fillRect(cxTop - rwTop + c * colW, yTop, colW + 0.5, bandH);
       }
-    } else if (sl.isAlt) {
-      const lwTop = Math.max(1.2, sl.rwTop * 0.045);
-      const lwBot = Math.max(1.5, sl.rwBot * 0.045);
+    } else if (isAlt) {
+      const lwTop = Math.max(1.2, rwTop * 0.045);
+      const lwBot = Math.max(1.5, rwBot * 0.045);
       ctx.fillStyle = surf.line;
       ctx.beginPath();
-      ctx.moveTo(sl.cxBot - lwBot, sl.yBot);
-      ctx.lineTo(sl.cxTop - lwTop, sl.yTop);
-      ctx.lineTo(sl.cxTop + lwTop, sl.yTop);
-      ctx.lineTo(sl.cxBot + lwBot, sl.yBot);
+      ctx.moveTo(cxBot - lwBot, yBot);
+      ctx.lineTo(cxTop - lwTop, yTop);
+      ctx.lineTo(cxTop + lwTop, yTop);
+      ctx.lineTo(cxBot + lwBot, yBot);
       ctx.closePath();
       ctx.fill();
     }
 
     // Roadside biome props every 5 slices
-    if (i % 5 === 2 && i < sliceScreens.length - 1) {
-      const pScale = sl.rwTop / Math.max(1, roadHalfBaseW);
+    if (i % 5 === 2 && i < sliceCount - 1) {
+      const pScale = rwTop / Math.max(1, roadHalfBaseW);
       const propH = Math.max(8, 72 * pScale);
       const propW = Math.max(4, 18 * pScale);
       ctx.fillStyle = theme.propColor;
-      ctx.fillRect(sl.cxTop - sl.rwTop * 1.48 - propW, sl.yTop - propH, propW, propH);
-      ctx.fillRect(sl.cxTop + sl.rwTop * 1.48, sl.yTop - propH, propW, propH);
+      ctx.fillRect(cxTop - rwTop * 1.48 - propW, yTop - propH, propW, propH);
+      ctx.fillRect(cxTop + rwTop * 1.48, yTop - propH, propW, propH);
       ctx.fillStyle = theme.propAccent;
-      ctx.fillRect(sl.cxTop - sl.rwTop * 1.48 - propW, sl.yTop - propH, propW, Math.max(2, propH * 0.25));
-      ctx.fillRect(sl.cxTop + sl.rwTop * 1.48, sl.yTop - propH, propW, Math.max(2, propH * 0.25));
+      ctx.fillRect(cxTop - rwTop * 1.48 - propW, yTop - propH, propW, Math.max(2, propH * 0.25));
+      ctx.fillRect(cxTop + rwTop * 1.48, yTop - propH, propW, Math.max(2, propH * 0.25));
     }
   }
 
-  // 3. Project and draw AI Rivals ahead of player (depth sorted far -> near)
-  const visibleRivals = rt.aiRivals
-    .map((r) => {
-      const deltaM = (r.distanceOnLapM - rt.distanceOnLapM + rt.routeLengthM) % rt.routeLengthM;
-      return { r, deltaM };
-    })
-    .filter((entry) => entry.deltaM > 1 && entry.deltaM < 220)
-    .sort((a, b) => b.deltaM - a.deltaM);
+  // 3. Project and draw AI Rivals ahead of player (depth sorted far -> near, zero-GC insertion sort)
+  let visibleCount = 0;
+  for (let i = 0; i < rt.aiRivals.length && visibleCount < MAX_RIVALS_SCRATCH; i++) {
+    const r = rt.aiRivals[i];
+    const deltaM = (r.distanceOnLapM - rt.distanceOnLapM + rt.routeLengthM) % rt.routeLengthM;
+    if (deltaM > 1 && deltaM < 220) {
+      rivalIndices[visibleCount] = i;
+      rivalDeltas[visibleCount] = deltaM;
+      visibleCount++;
+    }
+  }
+  for (let i = 1; i < visibleCount; i++) {
+    const keyIdx = rivalIndices[i];
+    const keyDelta = rivalDeltas[i];
+    let j = i - 1;
+    while (j >= 0 && rivalDeltas[j] < keyDelta) {
+      rivalIndices[j + 1] = rivalIndices[j];
+      rivalDeltas[j + 1] = rivalDeltas[j];
+      j--;
+    }
+    rivalIndices[j + 1] = keyIdx;
+    rivalDeltas[j + 1] = keyDelta;
+  }
 
-  for (const { r, deltaM } of visibleRivals) {
+  for (let k = 0; k < visibleCount; k++) {
+    const r = rt.aiRivals[rivalIndices[k]];
+    const deltaM = rivalDeltas[k];
     const sliceRatio = Math.min(1, deltaM / 220);
-    const sliceIdx = Math.min(sliceScreens.length - 1, Math.max(0, Math.floor(sliceRatio * (sliceScreens.length - 1))));
-    const sl = sliceScreens[sliceIdx];
-    const rScale = Math.max(0.24, (sl.rwTop / Math.max(1, roadHalfBaseW)) * 1.05);
+    const sIdx = Math.min(sliceCount - 1, Math.max(0, Math.floor(sliceRatio * (sliceCount - 1))));
+    const slRwTop = sliceRwTop[sIdx];
+    const slCxTop = sliceCxTop[sIdx];
+    const slYTop = sliceYTop[sIdx];
+    const rScale = Math.max(0.24, (slRwTop / Math.max(1, roadHalfBaseW)) * 1.05);
     const rLatNorm = r.lateralOffsetM / Math.max(1, rt.roadWidthM * 0.5);
-    const rx = sl.cxTop + rLatNorm * sl.rwTop * 0.72;
-    const ry = sl.yTop;
+    const rx = slCxTop + rLatNorm * slRwTop * 0.72;
+    const ry = slYTop;
     drawVehicleSilhouette(ctx, rx, ry, rScale, r.vehicleClass, r.colorHex, '#f8fafc', 'solid', 0, false, false);
     if (rScale > 0.34) {
       ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';

@@ -120,6 +120,122 @@ function clamp(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v));
 }
 
+function prototypeSafeReviver(key: string, value: unknown): unknown {
+  if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+    return undefined;
+  }
+  return value;
+}
+
+function safeParseJsonObject(raw: string): Record<string, unknown> | null {
+  try {
+    const parsed = JSON.parse(raw, prototypeSafeReviver) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+function safeParseJsonArray(raw: string): unknown[] | null {
+  try {
+    const parsed = JSON.parse(raw, prototypeSafeReviver) as unknown;
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeIdList(raw: unknown, maxLen = 64): number[] {
+  if (!Array.isArray(raw)) return [];
+  const out: number[] = [];
+  for (let i = 0; i < raw.length && out.length < maxLen; i++) {
+    const n = Number(raw[i]);
+    if (Number.isInteger(n) && n >= 0 && n <= 1024) out.push(n);
+  }
+  return out;
+}
+
+function sanitizeWorldState(raw: unknown): WorldSaveProgress | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const ws = raw as Record<string, unknown>;
+  const px = Number(ws.playerX);
+  const py = Number(ws.playerY);
+  const facing = Number(ws.facing) < 0 ? -1 : 1;
+  const tm = Number(ws.time);
+  const vnStep = Number(ws.vnStep);
+  return {
+    genreId: typeof ws.genreId === 'string' ? ws.genreId.replace(/[^a-z0-9_-]/gi, '').slice(0, 32) || 'platformer' : 'platformer',
+    playerX: Number.isFinite(px) ? clamp(px, 0, 5000) : 48,
+    playerY: Number.isFinite(py) ? clamp(py, 0, 1200) : 240,
+    facing,
+    time: Number.isFinite(tm) ? Math.max(0, tm) : 0,
+    collectedShards: sanitizeIdList(ws.collectedShards, 32),
+    collectedCoins: sanitizeIdList(ws.collectedCoins, 128),
+    activeSwitches: sanitizeIdList(ws.activeSwitches, 32),
+    defeatedEnemies: sanitizeIdList(ws.defeatedEnemies, 64),
+    vnStep: Number.isInteger(vnStep) ? clamp(vnStep, 0, 64) : 0
+  };
+}
+
+function prototypeSafeReviver(key: string, value: unknown): unknown {
+  if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+    return undefined;
+  }
+  return value;
+}
+
+function safeParseJsonObject(raw: string): Record<string, unknown> | null {
+  try {
+    const parsed = JSON.parse(raw, prototypeSafeReviver) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+function safeParseJsonArray(raw: string): unknown[] | null {
+  try {
+    const parsed = JSON.parse(raw, prototypeSafeReviver) as unknown;
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeIdList(raw: unknown, maxLen = 64): number[] {
+  if (!Array.isArray(raw)) return [];
+  const out: number[] = [];
+  for (let i = 0; i < raw.length && out.length < maxLen; i++) {
+    const n = Number(raw[i]);
+    if (Number.isInteger(n) && n >= 0 && n <= 1024) out.push(n);
+  }
+  return out;
+}
+
+function sanitizeWorldState(raw: unknown): WorldSaveProgress | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const ws = raw as Record<string, unknown>;
+  const px = Number(ws.playerX);
+  const py = Number(ws.playerY);
+  const facing = Number(ws.facing) < 0 ? -1 : 1;
+  const tm = Number(ws.time);
+  const vnStep = Number(ws.vnStep);
+  return {
+    genreId: typeof ws.genreId === 'string' ? ws.genreId.replace(/[^a-z0-9_-]/gi, '').slice(0, 32) || 'platformer' : 'platformer',
+    playerX: Number.isFinite(px) ? clamp(px, 0, 5000) : 48,
+    playerY: Number.isFinite(py) ? clamp(py, 0, 1200) : 240,
+    facing,
+    time: Number.isFinite(tm) ? Math.max(0, tm) : 0,
+    collectedShards: sanitizeIdList(ws.collectedShards, 32),
+    collectedCoins: sanitizeIdList(ws.collectedCoins, 128),
+    activeSwitches: sanitizeIdList(ws.activeSwitches, 32),
+    defeatedEnemies: sanitizeIdList(ws.defeatedEnemies, 64),
+    vnStep: Number.isInteger(vnStep) ? clamp(vnStep, 0, 64) : 0
+  };
+}
+
 const VALID_ART_STYLE_IDS: readonly ArtStyleId[] = [
   'pixel', 'anime', 'cartoon', 'minimal', 'retro', 'cyberpunk',
   'lowpoly', 'watercolor', 'chibi', 'isometric', 'silhouette', 'voxel'
@@ -166,11 +282,10 @@ export const StorageRepository = {
   },
 
   parseAndMigrateSave(rawJson: string, fallbackSlotId = '1'): ParsedSaveResult {
-    const parsed = JSON.parse(rawJson) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new Error('Save JSON root must be an object.');
+    const obj = safeParseJsonObject(rawJson);
+    if (!obj) {
+      throw new Error('Save JSON root must be a valid object.');
     }
-    const obj = parsed as Record<string, unknown>;
     const ver = typeof obj.version === 'string' ? obj.version : '6.1.0';
     if (!ver.startsWith('7.')) {
       const chapter = clamp(Number(obj.chapter ?? obj.level ?? 1) || 1, 1, 3);
@@ -203,14 +318,21 @@ export const StorageRepository = {
       ? decoded.checksum === expectedLegacy
       : decoded.checksum === computeFullSaveChecksum(decoded);
     const clamped: SaveSlotData = {
-      ...decoded,
+      version: typeof decoded.version === 'string' ? decoded.version.slice(0, 16) : '7.1.0',
+      slotId: /^(auto|[1-3])$/.test(String(decoded.slotId || '')) ? String(decoded.slotId) : fallbackSlotId,
+      updatedAt: typeof decoded.updatedAt === 'string' ? decoded.updatedAt.slice(0, 32) : '',
+      gameTitle: (typeof decoded.gameTitle === 'string' ? decoded.gameTitle.replace(/[<>]/g, '') : 'Bowo: Penjaga Cahaya').slice(0, 64),
       level: clamp(Number(decoded.level) || 1, 1, 3),
       hp: clamp(Number(decoded.hp) || 0, 0, 100),
       energy: clamp(Number(decoded.energy) || 0, 0, 100),
       coins: clamp(Number(decoded.coins) || 0, 0, 9999),
       shards: clamp(Number(decoded.shards) || 0, 0, 7),
+      score: Math.max(0, Number(decoded.score) || 0),
+      kills: Math.max(0, Number(decoded.kills) || 0),
       potions: clamp(Number(decoded.potions) || 0, 0, 9),
-      score: Math.max(0, Number(decoded.score) || 0)
+      styleId: this.normalizeStyleId(decoded.styleId),
+      checksum: typeof decoded.checksum === 'string' ? decoded.checksum.slice(0, 32) : '',
+      worldState: sanitizeWorldState(decoded.worldState)
     };
 
     if (isLegacyV70 && checksumValid) {
@@ -300,11 +422,19 @@ export const StorageRepository = {
   loadTouchConfig(): TouchControlConfig {
     const raw = readItem(KEY_TOUCH);
     if (!raw) return { ...DEFAULT_TOUCH_CONFIG };
-    try {
-      return { ...DEFAULT_TOUCH_CONFIG, ...(JSON.parse(raw) as Partial<TouchControlConfig>) };
-    } catch {
-      return { ...DEFAULT_TOUCH_CONFIG };
-    }
+    const parsed = safeParseJsonObject(raw);
+    if (!parsed) return { ...DEFAULT_TOUCH_CONFIG };
+    return {
+      joystickSide: parsed.joystickSide === 'right' ? 'right' : 'left',
+      joystickOffsetX: clamp(Number(parsed.joystickOffsetX ?? DEFAULT_TOUCH_CONFIG.joystickOffsetX) || 16, 4, 80),
+      joystickOffsetY: clamp(Number(parsed.joystickOffsetY ?? DEFAULT_TOUCH_CONFIG.joystickOffsetY) || 16, 4, 80),
+      joystickDiameter: clamp(Number(parsed.joystickDiameter ?? DEFAULT_TOUCH_CONFIG.joystickDiameter) || 112, 80, 160),
+      buttonSize: clamp(Number(parsed.buttonSize ?? DEFAULT_TOUCH_CONFIG.buttonSize) || 54, 48, 84),
+      opacity: clamp(Number(parsed.opacity ?? DEFAULT_TOUCH_CONFIG.opacity) || 0.78, 0.3, 1),
+      deadzone: clamp(Number(parsed.deadzone ?? DEFAULT_TOUCH_CONFIG.deadzone) || 0.14, 0.05, 0.4),
+      haptics: typeof parsed.haptics === 'boolean' ? parsed.haptics : DEFAULT_TOUCH_CONFIG.haptics,
+      showLabels: typeof parsed.showLabels === 'boolean' ? parsed.showLabels : DEFAULT_TOUCH_CONFIG.showLabels
+    };
   },
 
   saveTouchConfig(cfg: TouchControlConfig): void {
@@ -314,11 +444,10 @@ export const StorageRepository = {
   loadEditorConfig(): UnifiedEditorConfig {
     const raw = readItem(KEY_EDITOR_CONFIG);
     if (!raw) return createDefaultUnifiedEditorConfig();
-    try {
-      return sanitizeUnifiedEditorConfig(JSON.parse(raw) as Partial<UnifiedEditorConfig>);
-    } catch {
-      return createDefaultUnifiedEditorConfig();
-    }
+    const parsed = safeParseJsonObject(raw);
+    return parsed
+      ? sanitizeUnifiedEditorConfig(parsed as Partial<UnifiedEditorConfig>)
+      : createDefaultUnifiedEditorConfig();
   },
 
   saveEditorConfig(cfg: UnifiedEditorConfig): void {
@@ -328,11 +457,20 @@ export const StorageRepository = {
   loadAnalytics(): AnalyticsSummary {
     const raw = readItem(KEY_ANALYTICS);
     if (!raw) return { ...DEFAULT_ANALYTICS };
-    try {
-      return { ...DEFAULT_ANALYTICS, ...(JSON.parse(raw) as Partial<AnalyticsSummary>) };
-    } catch {
-      return { ...DEFAULT_ANALYTICS };
-    }
+    const parsed = safeParseJsonObject(raw);
+    if (!parsed) return { ...DEFAULT_ANALYTICS };
+    const nn = (k: keyof AnalyticsSummary) => Math.max(0, Number(parsed[k] ?? 0) || 0);
+    return {
+      sessions: nn('sessions'),
+      totalPlaySec: nn('totalPlaySec'),
+      level1Clears: nn('level1Clears'),
+      level2Clears: nn('level2Clears'),
+      level3Clears: nn('level3Clears'),
+      enemiesDefeated: nn('enemiesDefeated'),
+      shardsCollected: nn('shardsCollected'),
+      deaths: nn('deaths'),
+      activeSeconds: nn('activeSeconds')
+    };
   },
 
   saveAnalytics(summary: AnalyticsSummary): void {
@@ -342,11 +480,16 @@ export const StorageRepository = {
   loadAuthProfile(): AuthProfile {
     const raw = readItem(KEY_AUTH);
     if (!raw) return { ...DEFAULT_AUTH };
-    try {
-      return { ...DEFAULT_AUTH, ...(JSON.parse(raw) as Partial<AuthProfile>) };
-    } catch {
-      return { ...DEFAULT_AUTH };
-    }
+    const parsed = safeParseJsonObject(raw);
+    if (!parsed) return { ...DEFAULT_AUTH };
+    const provider =
+      parsed.provider === 'google_play' || parsed.provider === 'local_cloud' ? parsed.provider : 'guest';
+    return {
+      provider,
+      uid: typeof parsed.uid === 'string' ? parsed.uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || DEFAULT_AUTH.uid : DEFAULT_AUTH.uid,
+      displayName: typeof parsed.displayName === 'string' ? parsed.displayName.replace(/[<>]/g, '').slice(0, 32) || DEFAULT_AUTH.displayName : DEFAULT_AUTH.displayName,
+      syncedAt: typeof parsed.syncedAt === 'string' ? parsed.syncedAt.slice(0, 32) : ''
+    };
   },
 
   saveAuthProfile(profile: AuthProfile): void {
@@ -356,11 +499,23 @@ export const StorageRepository = {
   loadEventRules(): EventRuleSpec[] {
     const raw = readItem(KEY_EVENT_RULES);
     if (raw) {
-      try {
-        const parsed = JSON.parse(raw) as EventRuleSpec[];
-        if (Array.isArray(parsed)) return parsed;
-      } catch {
-        // Fallback
+      const parsed = safeParseJsonArray(raw);
+      if (parsed) {
+        const clean: EventRuleSpec[] = [];
+        for (const item of parsed.slice(0, 24)) {
+          if (item && typeof item === 'object' && !Array.isArray(item)) {
+            const rec = item as Record<string, unknown>;
+            if (typeof rec.id === 'string' && typeof rec.condition === 'string' && typeof rec.action === 'string') {
+              clean.push({
+                id: rec.id.slice(0, 32),
+                condition: rec.condition.slice(0, 48),
+                action: rec.action.slice(0, 48),
+                enabled: rec.enabled !== false
+              });
+            }
+          }
+        }
+        if (clean.length > 0) return clean;
       }
     }
     return [
@@ -377,11 +532,25 @@ export const StorageRepository = {
   loadWizardGames(): WizardGameSpec[] {
     const raw = readItem(KEY_WIZARD_GAMES);
     if (raw) {
-      try {
-        const parsed = JSON.parse(raw) as WizardGameSpec[];
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      } catch {
-        // Fallback
+      const parsed = safeParseJsonArray(raw);
+      if (parsed && parsed.length > 0) {
+        const clean: WizardGameSpec[] = [];
+        for (const item of parsed.slice(0, 24)) {
+          if (item && typeof item === 'object' && !Array.isArray(item)) {
+            const rec = item as Record<string, unknown>;
+            if (typeof rec.id === 'string' && typeof rec.name === 'string') {
+              clean.push({
+                ...(rec as unknown as WizardGameSpec),
+                id: rec.id.slice(0, 32),
+                name: rec.name.replace(/[<>]/g, '').slice(0, 48),
+                genre: typeof rec.genre === 'string' ? rec.genre.replace(/[<>]/g, '').slice(0, 32) : 'Action',
+                characterName: typeof rec.characterName === 'string' ? rec.characterName.replace(/[<>]/g, '').slice(0, 32) : 'Bowo',
+                map: typeof rec.map === 'string' ? rec.map.replace(/[<>]/g, '').slice(0, 48) : 'Desa Fajar'
+              });
+            }
+          }
+        }
+        if (clean.length > 0) return clean;
       }
     }
     return [...STARTER_WIZARD_GAMES];

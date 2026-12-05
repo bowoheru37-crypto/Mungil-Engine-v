@@ -37,7 +37,8 @@ import { MeshAndBlueprintGenerators } from './meshAndBlueprintGenerators';
 import { computeCardinalAutoTileMask, generateWorldVariation } from './proceduralWorld';
 import { createRacingContract } from './racingContracts';
 import { isValidMove, validateMoveBounds } from './qolbuCore';
-import { QolbuSpace3DMath } from './qolbuSpace3D';
+import { QolbuSpace3D, QolbuSpace3DMath } from './qolbuSpace3D';
+import { isAllowedWebSocketOrigin } from '../../server';
 import { SceneHierarchy } from './sceneHierarchy';
 import { StorageRepository } from './storageRepository';
 import {
@@ -1157,6 +1158,164 @@ test('GameSimulation materializes RUN48 worldVariation with exclusions and runs 
   assert.ok(seededHtml.includes('wPlats'));
   assert.ok(seededHtml.includes('forest'));
 });
+
+test('Security PoC Verification: Homoglyph XSS quarantine, Prototype Pollution, RLE Bomb, WS Origin & Host Reset', () => {
+  // 1. Homoglyph / zero-width obfuscated script tag & constructor key injection blocked pre-sanitization
+  const homoglyphJson = '{"title":"Bad\\u200B<scr\\u200Bipt>alert(1)</script>","speed":5}';
+  const v4Reject = quarantineInspectV4JsonImport(homoglyphJson, 'bad.json', 256);
+  assert.equal(v4Reject.accepted, false);
+
+  const constructorPollute = '{"constructor":{"prototype":{"pwned":true}},"title":"ok"}';
+  const constructorReject = quarantineInspectV4JsonImport(constructorPollute, 'bad.json', 256);
+  assert.equal(constructorReject.accepted, false);
+
+  const assetHomoglyph = quarantineValidateAssetImport({
+    filename: 'sprite.json',
+    mimeType: 'application/json',
+    byteLength: 120,
+    content: '{"name":"<i\\u00ADframe src=x>"}'
+  });
+  assert.equal(assetHomoglyph.accepted, false);
+
+  // 2. Prototype pollution stripped in StorageRepository save migration
+  const pollutedSave = JSON.stringify({
+    version: 2,
+    unlockedLevel: 2,
+    __proto__: { polluted: true },
+    constructor: { prototype: { hacked: true } },
+    player: { hp: 80, speed: 5 }
+  });
+  const migrated = StorageRepository.parseAndMigrateSave(pollutedSave);
+  assert.ok(migrated);
+  assert.equal(({} as Record<string, unknown>).polluted, undefined);
+  assert.equal(({} as Record<string, unknown>).hacked, undefined);
+  assert.equal(Object.prototype.hasOwnProperty.call(migrated, 'constructor'), false);
+
+  // 3. RLE decompression bomb rejected before allocating multi-megabyte string
+  const bombPairs = new Uint8Array(5 + 20 * 2);
+  bombPairs.set([0x4d, 0x50, 0x41, 0x4b, 0x37], 0); // "MPAK7"
+  for (let p = 0; p < 20; p++) {
+    bombPairs[5 + p * 2] = 255;
+    bombPairs[5 + p * 2 + 1] = 0x41;
+  }
+  assert.equal(BytecodeVm.unpackRleBytes(bombPairs, 4096), '');
+
+  // 4. WebSocket cross-origin enforcement (dev & prod) + host-only room reset
+  assert.equal(isAllowedWebSocketOrigin('https://evil.example', 'localhost:3000', false), false);
+  assert.equal(isAllowedWebSocketOrigin('http://localhost:3000', 'localhost:3000', false), true);
+  assert.equal(isAllowedWebSocketOrigin(undefined, 'localhost:3000', true), false);
+  assert.equal(isAllowedWebSocketOrigin(undefined, 'localhost:3000', false), true);
+
+  const room = new MultiplayerRoomSim('ABCD', 4);
+  assert.equal(room.addPlayer('p1', 'HostOne').ok, true);
+  assert.equal(room.addPlayer('p2', 'GuestTwo').ok, true);
+  assert.equal(room.getHostId(), 'p1');
+
+  // Non-host reset denied
+  const guestDeny = room.requestResetRound('p2', 1100);
+  assert.equal(guestDeny.ok, false);
+  // Host reset allowed, then cooldown enforced
+  const hostOk = room.requestResetRound('p1', 1100);
+  assert.equal(hostOk.ok, true);
+  const cooldownDeny = room.requestResetRound('p1', 1200);
+  assert.equal(cooldownDeny.ok, false);
+  // Host migration on disconnect
+  room.removePlayer('p1');
+  assert.equal(room.getHostId(), 'p2');
+  assert.equal(room.requestResetRound('p2', 3000).ok, true);
+});
+
+test('Bytecode VM upgrades: assembly labels, subroutines, fixed-point QMUL, MBC1 binary pack & 3D culling + Multi-Genre Exports', () => {
+  // 1. Assembly labels, CALL/RET, DIV/MOD/QMUL, JNZ, and zero-divide guard
+  const asm = [
+    'SET 6',
+    'CALL DOUBLE_IT',
+    'DIV 0',
+    'JNZ DONE',
+    'SET 99',
+    'DONE:',
+    'END',
+    'DOUBLE_IT:',
+    'ADD 6',
+    'RET'
+  ].join('\n');
+  const compiled = BytecodeVm.compileBytecode(asm);
+  assert.equal(compiled.errors.length, 0);
+  const run = BytecodeVm.runBytecodeVm(compiled.instructions);
+  assert.equal(run.halted, true);
+  // DIV 0 safely zeros R0 (no NaN/Infinity), so JNZ DONE does not branch and SET 99 executes
+  assert.equal(run.registers[0], 99);
+
+  const callBranch = BytecodeVm.compileBytecode('SET 6\nCALL DOUBLE_IT\nJNZ DONE\nSET 99\nDONE:\nEND\nDOUBLE_IT:\nADD 6\nRET');
+  assert.equal(callBranch.errors.length, 0);
+  assert.equal(BytecodeVm.runBytecodeVm(callBranch.instructions).registers[0], 12);
+
+  const qmulProg = BytecodeVm.compileBytecode('SET 10\nQMUL 128\nEND'); // 128/256 = 0.5 -> 5
+  assert.equal(qmulProg.errors.length, 0);
+  assert.equal(BytecodeVm.runBytecodeVm(qmulProg.instructions).registers[0], 5);
+
+  // MBC1 Binary encode + tamper verification
+  const bin = BytecodeVm.encodeBinaryProgram(qmulProg.instructions);
+  const decoded = BytecodeVm.decodeBinaryProgram(bin);
+  assert.ok(decoded.valid);
+  assert.deepEqual(Array.from(decoded.instructions), qmulProg.instructions);
+  bin[bin.length - 1] ^= 0xff;
+  assert.equal(BytecodeVm.decodeBinaryProgram(bin).valid, false);
+
+  // 2. QolbuSpace3D X/Y NDC frustum culling & zero-GC reuse
+  const space3d = new QolbuSpace3D('fps_raycast', 16 / 9, 8);
+  space3d.setEntity(0, 0, 1.65, -8);    // centered ahead -> visible
+  space3d.setEntity(1, 50, 1.65, -8);   // far off-screen X -> culled by NDC check
+  space3d.setEntity(2, 0, 1.65, 5);     // behind camera -> culled
+  const stats = space3d.updateAll(360, 640);
+  assert.equal(stats.visible, 1);
+  assert.equal(stats.culled, 2);
+  assert.ok(space3d.lodLevel[0] >= 0);
+  assert.equal(space3d.lodLevel[1], -1);
+  assert.equal(QolbuSpace3DMath.screenSignedArea2D(0, 0, 10, 0, 0, 10), 100);
+
+  // 3. Multi-genre standalone exports + CSS hex palette sanitization
+  const shooterHtml = Generators.buildStandalonePlayableHtml({
+    title: 'Star Guard',
+    genreId: 'shooter',
+    stylePalette: ['#0b1221', 'red;behavior:url(bad)', '#34d399'],
+    level: 1,
+    bytecodeSrc: 'SET 1\nEND'
+  });
+  assert.ok(!shooterHtml.includes('behavior:url(bad)'));
+  assert.ok(shooterHtml.includes('"mode":"shooter"'));
+  assert.ok(shooterHtml.includes('FIRE'));
+
+  const rpgHtml = Generators.buildStandalonePlayableHtml({
+    title: 'Sunda Quest',
+    genreId: 'rpg',
+    stylePalette: ['#0b1221', '#38bdf8'],
+    level: 1,
+    bytecodeSrc: 'SET 1\nEND'
+  });
+  assert.ok(rpgHtml.includes('"mode":"topdown"'));
+
+  const fighterHtml = Generators.buildStandalonePlayableHtml({
+    title: 'Garuda Duel',
+    genreId: 'fighting',
+    stylePalette: ['#0b1221', '#38bdf8'],
+    level: 1,
+    bytecodeSrc: 'SET 1\nEND'
+  });
+  assert.ok(fighterHtml.includes('"mode":"fighting"'));
+  assert.ok(fighterHtml.includes('STRIKE'));
+
+  const rhythmHtml = Generators.buildStandalonePlayableHtml({
+    title: 'Gamelan Beat',
+    genreId: 'rhythm',
+    stylePalette: ['#0b1221', '#38bdf8'],
+    level: 1,
+    bytecodeSrc: 'SET 1\nEND'
+  });
+  assert.ok(rhythmHtml.includes('"mode":"rhythm"'));
+  assert.ok(rhythmHtml.includes('HIT'));
+});
+
 
 
 

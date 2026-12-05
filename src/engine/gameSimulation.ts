@@ -825,20 +825,23 @@ export const GameSimulation = {
           p.grounded = true;
         }
       }
-      const allPlats = world.customPlatforms.length > 0 ? [...world.def.platforms, ...world.customPlatforms] : world.def.platforms;
-      for (const plat of allPlats) {
-        const prevBottom = prevY + p.h;
-        const curBottom = p.y + p.h;
-        if (
-          p.vy >= 0 &&
-          prevBottom <= plat.y + 8 &&
-          curBottom >= plat.y &&
-          p.x + p.w > plat.x + 4 &&
-          p.x < plat.x + plat.w - 4
-        ) {
-          p.y = plat.y - p.h;
-          p.vy = 0;
-          p.grounded = true;
+      for (let listIdx = 0; listIdx < 2; listIdx++) {
+        const platList = listIdx === 0 ? world.def.platforms : world.customPlatforms;
+        for (let i = 0; i < platList.length; i++) {
+          const plat = platList[i];
+          const prevBottom = prevY + p.h;
+          const curBottom = p.y + p.h;
+          if (
+            p.vy >= 0 &&
+            prevBottom <= plat.y + 8 &&
+            curBottom >= plat.y &&
+            p.x + p.w > plat.x + 4 &&
+            p.x < plat.x + plat.w - 4
+          ) {
+            p.y = plat.y - p.h;
+            p.vy = 0;
+            p.grounded = true;
+          }
         }
       }
       if (!wasGrounded && p.grounded) {

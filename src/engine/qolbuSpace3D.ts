@@ -258,9 +258,18 @@ export const QolbuSpace3DMath = {
     };
   },
 
-  buildLookAtMatrix(
+  screenSignedArea2D(
+    ax: number, ay: number,
+    bx: number, by: number,
+    cx: number, cy: number
+  ): number {
+    return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+  },
+
+  buildLookAtMatrixInto(
     eyeX: number, eyeY: number, eyeZ: number,
-    targetX: number, targetY: number, targetZ: number
+    targetX: number, targetY: number, targetZ: number,
+    out: Float32Array
   ): Float32Array {
     let fx = targetX - eyeX;
     let fy = targetY - eyeY;
@@ -275,26 +284,40 @@ export const QolbuSpace3DMath = {
     const ux = ry * fz - rz * fy;
     const uy = rz * fx - rx * fz;
     const uz = rx * fy - ry * fx;
-    return new Float32Array([
-      rx, ux, -fx, 0,
-      ry, uy, -fy, 0,
-      rz, uz, -fz, 0,
-      -(rx * eyeX + ry * eyeY + rz * eyeZ),
-      -(ux * eyeX + uy * eyeY + uz * eyeZ),
-      fx * eyeX + fy * eyeY + fz * eyeZ,
-      1
-    ]);
+
+    out[0] = rx; out[1] = ux; out[2] = -fx; out[3] = 0;
+    out[4] = ry; out[5] = uy; out[6] = -fy; out[7] = 0;
+    out[8] = rz; out[9] = uz; out[10] = -fz; out[11] = 0;
+    out[12] = -(rx * eyeX + ry * eyeY + rz * eyeZ);
+    out[13] = -(ux * eyeX + uy * eyeY + uz * eyeZ);
+    out[14] = fx * eyeX + fy * eyeY + fz * eyeZ;
+    out[15] = 1;
+    return out;
+  },
+
+  buildLookAtMatrix(
+    eyeX: number, eyeY: number, eyeZ: number,
+    targetX: number, targetY: number, targetZ: number
+  ): Float32Array {
+    return QolbuSpace3DMath.buildLookAtMatrixInto(
+      eyeX, eyeY, eyeZ, targetX, targetY, targetZ, new Float32Array(16)
+    );
+  },
+
+  buildPerspectiveMatrixInto(
+    fovDeg: number, aspect: number, near: number, far: number, out: Float32Array
+  ): Float32Array {
+    const f = 1 / Math.tan(((fovDeg * Math.PI) / 180) * 0.5);
+    const nf = 1 / (near - far);
+    out[0] = f / aspect; out[1] = 0; out[2] = 0; out[3] = 0;
+    out[4] = 0; out[5] = f; out[6] = 0; out[7] = 0;
+    out[8] = 0; out[9] = 0; out[10] = (far + near) * nf; out[11] = -1;
+    out[12] = 0; out[13] = 0; out[14] = 2 * far * near * nf; out[15] = 0;
+    return out;
   },
 
   buildPerspectiveMatrix(fovDeg: number, aspect: number, near: number, far: number): Float32Array {
-    const f = 1 / Math.tan(((fovDeg * Math.PI) / 180) * 0.5);
-    const nf = 1 / (near - far);
-    return new Float32Array([
-      f / aspect, 0, 0, 0,
-      0, f, 0, 0,
-      0, 0, (far + near) * nf, -1,
-      0, 0, 2 * far * near * nf, 0
-    ]);
+    return QolbuSpace3DMath.buildPerspectiveMatrixInto(fovDeg, aspect, near, far, new Float32Array(16));
   }
 };
 
@@ -305,6 +328,8 @@ export class QolbuSpace3D {
   private readonly wx: Float32Array;
   private readonly wy: Float32Array;
   private readonly wz: Float32Array;
+  private readonly viewMat = new Float32Array(16);
+  private readonly projMat = new Float32Array(16);
   readonly screenX: Float32Array;
   readonly screenY: Float32Array;
   readonly lodLevel: Int32Array;
@@ -335,12 +360,14 @@ export class QolbuSpace3D {
 
   updateAll(viewWidth: number, viewHeight: number): { visible: number; culled: number } {
     this.camera.aspect = Math.max(0.4, viewWidth / Math.max(1, viewHeight));
-    const view = QolbuSpace3DMath.buildLookAtMatrix(
+    const view = QolbuSpace3DMath.buildLookAtMatrixInto(
       this.camera.eyeX, this.camera.eyeY, this.camera.eyeZ,
-      this.camera.targetX, this.camera.targetY, this.camera.targetZ
+      this.camera.targetX, this.camera.targetY, this.camera.targetZ,
+      this.viewMat
     );
-    const proj = QolbuSpace3DMath.buildPerspectiveMatrix(
-      this.camera.fovDeg, this.camera.aspect, this.camera.near, this.camera.far
+    const proj = QolbuSpace3DMath.buildPerspectiveMatrixInto(
+      this.camera.fovDeg, this.camera.aspect, this.camera.near, this.camera.far,
+      this.projMat
     );
     let visible = 0;
     let culled = 0;
@@ -354,15 +381,20 @@ export class QolbuSpace3D {
       const vy = view[1] * this.wx[i] + view[5] * this.wy[i] + view[9] * this.wz[i] + view[13];
       const vz = view[2] * this.wx[i] + view[6] * this.wy[i] + view[10] * this.wz[i] + view[14];
       const clipW = -vz;
-      const inFrustum = clipW > this.camera.near;
+      let ndcX = 0;
+      let ndcY = 0;
+      let inFrustum = clipW > this.camera.near;
+      if (inFrustum) {
+        ndcX = (proj[0] * vx) / clipW;
+        ndcY = (proj[5] * vy) / clipW;
+        inFrustum = Math.abs(ndcX) <= 1.25 && Math.abs(ndcY) <= 1.25;
+      }
       const lod = QolbuSpace3DMath.evaluateCullAndLod(dist, inFrustum, false);
       this.lodLevel[i] = lod;
       if (lod < 0) {
         culled++;
         continue;
       }
-      const ndcX = (proj[0] * vx) / clipW;
-      const ndcY = (proj[5] * vy) / clipW;
       this.screenX[i] = (ndcX * 0.5 + 0.5) * viewWidth;
       this.screenY[i] = (0.5 - ndcY * 0.5) * viewHeight;
       visible++;

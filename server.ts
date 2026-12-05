@@ -25,13 +25,22 @@ const ALLOWED_WS_ORIGINS = new Set(
   (process.env.ALLOWED_WS_ORIGINS || '').split(',').map((value) => value.trim()).filter(Boolean)
 );
 
-function isAllowedWebSocketOrigin(origin: string | undefined, host: string | undefined): boolean {
-  if (!IS_PROD) return true;
-  if (!origin || !host) return false;
-  if (ALLOWED_WS_ORIGINS.size > 0) return ALLOWED_WS_ORIGINS.has(origin);
+export function isAllowedWebSocketOrigin(
+  origin: string | undefined,
+  host: string | undefined,
+  isProd = IS_PROD,
+  allowedOrigins: ReadonlySet<string> = ALLOWED_WS_ORIGINS
+): boolean {
+  if (!origin) {
+    // Allow headerless non-browser clients in dev only; browsers always emit Origin.
+    return !isProd;
+  }
+  if (!host) return false;
+  if (allowedOrigins.size > 0) return allowedOrigins.has(origin);
   try {
     const parsed = new URL(origin);
-    return parsed.host === host && (parsed.protocol === 'https:' || parsed.protocol === 'http:');
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    return parsed.host === host;
   } catch {
     return false;
   }
@@ -92,6 +101,8 @@ async function startServer(): Promise<void> {
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-site');
+    res.setHeader('Permissions-Policy', 'geolocation=(), camera=(), microphone=()');
     next();
   });
 
@@ -233,7 +244,11 @@ async function startServer(): Promise<void> {
       if (parsed.type === 'input') {
         room.applyPlayerInput(session.id, parsed.input, Date.now());
       } else if (parsed.type === 'reset') {
-        room.resetRound();
+        const res = room.requestResetRound(session.id, Date.now());
+        if (!res.ok) {
+          sendJson(ws, { type: 'error', message: res.error || 'Reset not permitted' });
+          return;
+        }
         broadcastRoom(room.roomCode, { type: 'state', snapshot: room.toSnapshot() });
       }
     });
@@ -284,16 +299,34 @@ async function startServer(): Promise<void> {
     }
   }
 
-  server.on('close', () => {
-    if (tickTimer !== null) clearTimeout(tickTimer);
+  const shutdown = () => {
+    if (tickTimer !== null) {
+      clearTimeout(tickTimer);
+      tickTimer = null;
+    }
     clearInterval(heartbeatTimer);
-  });
+    wss.clients.forEach((client) => client.terminate());
+    wss.close();
+    server.close();
+  };
+  server.on('close', shutdown);
+  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', shutdown);
+
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`Mungil Engine server listening on http://0.0.0.0:${PORT}`);
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start Mungil Engine server:', err);
-  process.exit(1);
-});
+const isEntrypoint =
+  typeof process !== 'undefined' &&
+  Array.isArray(process.argv) &&
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === path.resolve(__filename);
+
+if (isEntrypoint) {
+  startServer().catch((err) => {
+    console.error('Failed to start Mungil Engine server:', err);
+    process.exit(1);
+  });
+}
